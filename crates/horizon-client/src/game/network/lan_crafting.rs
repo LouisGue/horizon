@@ -1922,6 +1922,16 @@ impl Game<'_> {
         let Some(guest) = self.lan.as_ref().map(|host| &host.hub.guests[gi]) else {
             return;
         };
+        if guest.dead && !guest.retained_inputs.is_empty() {
+            // A removed player's retained inputs drop where it is, like every
+            // other menu stack (`lan_place_back`): returning them would resurrect
+            // them with keepInventory, or lose them silently without it.
+            let stacks = self.lan.as_mut().unwrap().hub.guests.update(gi, |guest| {
+                std::mem::take(&mut guest.retained_inputs)
+            });
+            self.drop_guest_items(gi, stacks);
+            return;
+        }
         if guest.retained_inputs.is_empty() || guest.inventory.iter().all(Option::is_some) {
             return;
         }
@@ -1932,9 +1942,16 @@ impl Game<'_> {
             .update(gi, |guest| return_retained_inputs(guest, items));
     }
 
-    /// `Inventory.placeItemBackInInventory` of `stacks` for guest `gi`, what
-    /// doesn't fit dropped (`clearContainer`).
+    /// `AbstractContainerMenu.dropOrPlaceInInventory` of `stacks` for guest `gi`:
+    /// `Inventory.placeItemBackInInventory`, what doesn't fit dropped (`clearContainer`).
+    /// A dead guest's menus close as its body is removed (`Player.remove`), and a removed
+    /// player's stacks drop where it is: its inventory was dropped or kept at its death,
+    /// and nothing comes back into it through a menu.
     pub(super) fn lan_place_back(&mut self, gi: usize, stacks: Vec<ItemStack>) {
+        if self.lan.as_ref().is_some_and(|host| host.hub.guests[gi].dead) {
+            self.drop_guest_items(gi, stacks);
+            return;
+        }
         let mut menu = Menu::new(Kind::Inventory);
         self.guest_menu_op(gi, &mut menu, |menu, env| place_back(menu, env, stacks));
     }
