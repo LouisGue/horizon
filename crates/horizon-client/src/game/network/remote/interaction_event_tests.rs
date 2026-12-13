@@ -1860,14 +1860,13 @@ fn resource_gated_unknown_held_item_forced_use_predicts_pass_without_a_swing() {
 }
 
 /// `BeehiveBlock.useItemOn`'s glass-bottle branch on this client: the
-/// bottle becomes a honey bottle in the acting hand at once
-/// (`ItemUtils.createFilledResult`), not when the server's inventory sync
-/// arrives. The shears branch is server-only and swaps nothing here.
+/// bottle becomes a honey bottle in the acting hand at once, not when the
+/// server's inventory sync arrives. The shears branch is server-only and
+/// swaps nothing here.
 #[test]
 #[ignore = "daily"]
 fn a_glass_bottle_on_a_full_hive_swaps_to_a_honey_bottle_in_hand() {
     with_interaction_game(true, |game| {
-        // Survival: in creative `createFilledResult` keeps the bottle in hand.
         game.set_mode_id(0);
         let registry = &game.pack.assets.registry;
         let mut hive = registry
@@ -1897,6 +1896,42 @@ fn a_glass_bottle_on_a_full_hive_swaps_to_a_honey_bottle_in_hand() {
             game.held().map(|s| (&*s.item, s.count)),
             Some(("minecraft:shears", 1)),
             "shears stay the server's harvest"
+        );
+    });
+}
+
+/// The bottle branch shrinks unconditionally, creative included (vanilla
+/// inlines `shrink(1)`; there is no `createFilledResult` creative keep):
+/// a creative stack of two bottles leaves one in hand and puts the honey
+/// bottle in the inventory, exactly as the server copy's sequence does.
+#[test]
+#[ignore = "daily"]
+fn a_creative_glass_bottle_on_a_full_hive_shrinks_and_gains_a_honey_bottle() {
+    with_interaction_game(true, |game| {
+        game.set_mode_id(1);
+        let registry = &game.pack.assets.registry;
+        let mut hive = registry
+            .state(registry.default_state("minecraft:beehive").unwrap())
+            .unwrap()
+            .clone();
+        hive.properties.insert("honey_level".into(), "5".into());
+        let full = registry.id(&hive).unwrap();
+        game.world.set(0, 64, 0, full).unwrap();
+        game.forced_hit = Some(hit());
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:glass_bottle", 2));
+        assert!(game.remote_use_item_on(Hand::Main), "the hive takes the click");
+        assert_eq!(
+            game.held().map(|s| (&*s.item, s.count)),
+            Some(("minecraft:glass_bottle", 1)),
+            "creative shrinks the stack too"
+        );
+        assert!(
+            game.inventory
+                .iter()
+                .flatten()
+                .any(|s| &*s.item == "minecraft:honey_bottle" && s.count == 1),
+            "the honey bottle is added beside the shrunk stack: {:?}",
+            game.inventory
         );
     });
 }

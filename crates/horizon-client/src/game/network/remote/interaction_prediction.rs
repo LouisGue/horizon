@@ -417,11 +417,11 @@ impl Game<'_> {
             }
             if reacts {
                 // BeehiveBlock.useItemOn's glass-bottle branch runs on this
-                // client too: `ItemUtils.createFilledResult` swaps the bottle
-                // for a honey bottle in this hand at once (the server's copy
-                // confirms it by inventory sync). Asked before `predict_use`
-                // applies the predicted honey reset. The shears branch is
-                // server-only and swaps nothing here.
+                // client too: the bottle shrinks (unconditionally, creative
+                // included) and a honey bottle takes its place at once (the
+                // server's copy confirms it by inventory sync). Asked before
+                // `predict_use` applies the predicted honey reset. The shears
+                // branch is server-only and swaps nothing here.
                 let beehive_bottle = vanilla_block
                     && held
                         .as_ref()
@@ -431,9 +431,7 @@ impl Game<'_> {
                         .is_some_and(|(honey, _)| honey == Some(5));
                 self.predict_use(&changes, seq);
                 if beehive_bottle {
-                    self.with_hand(hand, |g| {
-                        g.filled_result(ItemStack::new("minecraft:honey_bottle", 1))
-                    });
+                    self.with_hand(hand, Game::beehive_bottle_result);
                 }
                 // LeverBlock.useWithoutItem on the client: the predicted pull puffs.
                 if vanilla_block || block_answer == Some(Answer::TryWithEmptyHand) {

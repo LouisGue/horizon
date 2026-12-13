@@ -102,6 +102,30 @@ impl Game<'_> {
         };
         cauldron::create_filled_result(&mut held, filled, true);
     }
+    /// `BeehiveBlock.useItemOn`'s glass-bottle branch, as the server copy
+    /// runs it (`use_beehive`): the bottle shrinks unconditionally — vanilla
+    /// inlines `itemStack.shrink(1)` with no creative branch — then the honey
+    /// bottle takes the emptied hand, the inventory, or the ground. Not
+    /// `filled_result`: `createFilledResult`'s creative keep would leave the
+    /// bottle in a creative hand and swallow the honey bottle.
+    pub(super) fn beehive_bottle_result(&mut self) {
+        self.edit_block_use_stack(|cell| {
+            if let Some(s) = cell.as_mut() {
+                s.count -= 1;
+                if s.count == 0 {
+                    *cell = None;
+                }
+            }
+        });
+        let bottle = ItemStack::new("minecraft:honey_bottle", 1);
+        if self.held().is_none() {
+            *self.held_mut() = Some(bottle);
+        } else if let Some(rest) = self.add_stack_to_inventory(bottle)
+            && let Some(eye) = self.eye_position()
+        {
+            self.throw_from_eyes(rest, eye, false, false);
+        }
+    }
 }
 
 /// `Inventory.add`'s answer once `give`, its passes until one adds nothing, left `rest` of
