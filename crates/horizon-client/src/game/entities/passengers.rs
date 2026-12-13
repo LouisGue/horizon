@@ -99,7 +99,7 @@ impl Game<'_> {
         // `HappyGhast.addPassenger`: the goggles go down for the first rider
         // aboard, before it joins. The event is made now (the rider is not
         // linked yet) and played only if the boarding succeeds.
-        let down = if self.mount_passenger_count(vehicle) == 0 {
+        let down = if self.aboard_passenger_count(vehicle) == 0 {
             self.mobs
                 .iter()
                 .find(|m| m.id == vehicle && m.species() == Species::HappyGhast)
