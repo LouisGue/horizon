@@ -885,6 +885,37 @@ impl LevelAccess for GameLevel<'_> {
     fn increased_fire_burnout(&self, pos: BlockPos) -> bool {
         self.biome_burns_out_fire(pos)
     }
+    /// `CREAKING_ACTIVE` at `pos` through the level dimension's gameplay
+    /// environment (dimension, biome and timeline layers). The level's
+    /// timelines read its day time, the End clock its own: the clocks the
+    /// level itself keeps.
+    fn creaking_active(&self, pos: BlockPos) -> Option<bool> {
+        let noise = self
+            .world
+            .chunks
+            .get(&(pos.x >> 4, pos.z >> 4))
+            .map(|c| &self.biomes.get(c.biome(pos.x, pos.y, pos.z)).attributes);
+        let clock = |name: &str| {
+            if name == "minecraft:the_end" {
+                self.world.end_clock
+            } else {
+                self.world.day_time
+            }
+        };
+        match self.environment.value_at(
+            "gameplay/creaking_active",
+            &clock,
+            (
+                if self.raining { 1.0 } else { 0.0 },
+                if self.thundering { 1.0 } else { 0.0 },
+            ),
+            noise,
+            None,
+        ) {
+            Some(horizon_world::environment_attributes::Value::Bool(active)) => Some(active),
+            _ => None,
+        }
+    }
     fn block_state(&self, pos: BlockPos) -> BlockStateId {
         self.world.block(pos.x, pos.y, pos.z)
     }
