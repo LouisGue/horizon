@@ -365,6 +365,7 @@ impl Game<'_> {
                     Ok(true)
                 }
                 Stage::Generation => {
+                    self.install_poi_claim_snapshot();
                     if save.started.elapsed() > Duration::from_secs(30) {
                         return Err("chunk generation did not finish before saving".into());
                     }
@@ -622,7 +623,7 @@ impl Game<'_> {
     /// Publish the tickets the living villagers hold, so the POI records this
     /// save queues write each record's live `free_tickets` (`PoiSection.pack`)
     /// instead of its type's max. Called before every chunk save below.
-    pub(super) fn install_poi_claim_snapshot(&self) {
+    pub(crate) fn install_poi_claim_snapshot(&self) {
         self.save.install_poi_claim_snapshot(std::sync::Arc::new(
             crate::mobs::villager_brain::taken_poi_tickets(&self.mobs),
         ));
@@ -635,6 +636,9 @@ impl Game<'_> {
     /// when this returns.
     fn save_level_pass(&mut self, drain: bool, durable: bool) -> Result<()> {
         self.admit_level_save()?;
+        // Before the prepare loop too: its `save_finished` chunks queue POI
+        // records against this same snapshot.
+        self.install_poi_claim_snapshot();
         self.save_border();
         self.save_chunk_tickets()?;
         let deadline = Instant::now() + Duration::from_secs(30);
