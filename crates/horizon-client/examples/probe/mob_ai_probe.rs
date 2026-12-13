@@ -674,8 +674,7 @@ fn player_hurt(player: Option<&PlayerView>, e: &MobEvent) -> bool {
 /// The armadillo scenarios run NoAI, so its brain never ticks: the default
 /// activity stays and no memory is ever set, which is what the oracle prints.
 fn armadillo_brain(m: &Mob) -> Option<(String, String)> {
-    (m.species() == Species::Armadillo && m.no_ai)
-        .then(|| ("core|idle".to_string(), String::new()))
+    (m.species() == Species::Armadillo && m.no_ai).then(|| ("core|idle".to_string(), String::new()))
 }
 
 /// `player_down`: the scenario's player is no valid target (creative, or
