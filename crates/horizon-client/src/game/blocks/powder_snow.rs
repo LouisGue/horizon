@@ -94,20 +94,34 @@ impl Game<'_> {
     }
     /// `ItemUtils.createFilledResult(held, player, filled)` for the held stack.
     pub(super) fn filled_result(&mut self, filled: ItemStack) {
+        self.filled_result_inner(filled, true);
+    }
+    /// Remote prediction of `createFilledResult`: the hand and inventory
+    /// update at once, but what does not fit is not dropped locally — the
+    /// server's copy drops it with its own entity id, so a local drop
+    /// would stand beside it as a phantom second item until it despawns.
+    pub(super) fn filled_result_predicted(&mut self, filled: ItemStack) {
+        self.filled_result_inner(filled, false);
+    }
+    fn filled_result_inner(&mut self, filled: ItemStack, drop_overflow: bool) {
         let slot = self.held_slot();
         let mut held = HeldSlot {
             game: self,
             slot,
             dropper: None,
+            drop_overflow,
         };
         cauldron::create_filled_result(&mut held, filled, true);
     }
     /// `BeehiveBlock.useItemOn`'s glass-bottle branch, as the server copy
     /// runs it (`use_beehive`): the bottle shrinks unconditionally — vanilla
     /// inlines `itemStack.shrink(1)` with no creative branch — then the honey
-    /// bottle takes the emptied hand, the inventory, or the ground. Not
-    /// `filled_result`: `createFilledResult`'s creative keep would leave the
-    /// bottle in a creative hand and swallow the honey bottle.
+    /// bottle takes the emptied hand or the inventory. Not `filled_result`:
+    /// `createFilledResult`'s creative keep would leave the bottle in a
+    /// creative hand and swallow the honey bottle. Overflow is not dropped
+    /// locally, as in `filled_result_predicted`: the server's copy drops it
+    /// with its own entity id, and a local drop would stand beside it as a
+    /// phantom second item.
     pub(super) fn beehive_bottle_result(&mut self) {
         self.edit_block_use_stack(|cell| {
             if let Some(s) = cell.as_mut() {
@@ -120,10 +134,8 @@ impl Game<'_> {
         let bottle = ItemStack::new("minecraft:honey_bottle", 1);
         if self.held().is_none() {
             *self.held_mut() = Some(bottle);
-        } else if let Some(rest) = self.add_stack_to_inventory(bottle)
-            && let Some(eye) = self.eye_position()
-        {
-            self.throw_from_eyes(rest, eye, false, false);
+        } else {
+            let _ = self.add_stack_to_inventory(bottle);
         }
     }
 }
@@ -148,6 +160,10 @@ pub(super) struct HeldSlot<'g, 'a> {
     /// The UUID of the player a mod's write acts as: what doesn't fit waits for the root
     /// commit of an open transaction. None for the game's own use.
     pub(super) dropper: Option<u128>,
+    /// Whether what doesn't fit is dropped here. False only for remote
+    /// prediction (`filled_result_predicted`), where the server's drop is
+    /// the authoritative entity.
+    pub(super) drop_overflow: bool,
 }
 impl cauldron::Player for HeldSlot<'_, '_> {
     fn creative(&self) -> bool {
@@ -171,6 +187,9 @@ impl cauldron::Player for HeldSlot<'_, '_> {
             .any(|have| have.same_item_same_components(stack))
     }
     fn drop_stack(&mut self, stack: ItemStack) {
+        if !self.drop_overflow {
+            return;
+        }
         match self.dropper {
             Some(uuid) => self.game.drop_after_commit(uuid, stack),
             None => {

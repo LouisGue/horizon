@@ -1888,6 +1888,37 @@ fn a_glass_bottle_on_a_full_hive_swaps_to_a_honey_bottle_in_hand() {
             Some(("minecraft:honey_bottle", 1)),
             "the predicting client already holds the honey bottle"
         );
+        // Two bottles and a full inventory: the hand loses one bottle and
+        // the honey bottle fits nowhere, but no local item entity is
+        // spawned for it — the server's drop, with its own entity id, is
+        // the only one, so no phantom second honey bottle stands beside it.
+        place_full(game);
+        for slot in game.inventory.iter_mut() {
+            *slot = Some(ItemStack::new("minecraft:stone", 64));
+        }
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:glass_bottle", 2));
+        game.dropped.clear();
+        assert!(game.remote_use_item_on(Hand::Main), "the hive takes the click");
+        assert_eq!(
+            game.held().map(|s| (&*s.item, s.count)),
+            Some(("minecraft:glass_bottle", 1)),
+            "one bottle is spent even when the honey bottle fits nowhere"
+        );
+        assert!(
+            !game
+                .inventory
+                .iter()
+                .flatten()
+                .any(|s| &*s.item == "minecraft:honey_bottle"),
+            "no honey bottle was predicted into the full inventory"
+        );
+        assert!(
+            !game
+                .dropped
+                .iter()
+                .any(|e| &*e.stack.item == "minecraft:honey_bottle"),
+            "no local honey-bottle entity was spawned for the overflow"
+        );
         // Shears on a full hive: SUCCESS, and the hand is untouched here.
         place_full(game);
         game.inventory[game.selected] = Some(ItemStack::new("minecraft:shears", 1));

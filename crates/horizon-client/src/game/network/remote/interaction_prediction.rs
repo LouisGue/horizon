@@ -421,7 +421,10 @@ impl Game<'_> {
                 // included) and a honey bottle takes its place at once (the
                 // server's copy confirms it by inventory sync). Asked before
                 // `predict_use` applies the predicted honey reset. The shears
-                // branch is server-only and swaps nothing here.
+                // branch is server-only and swaps nothing here. Overflow is
+                // not dropped locally: the server drops the honey bottle
+                // with its own entity id, and a local drop would stand
+                // beside it as a phantom second item.
                 let beehive_bottle = vanilla_block
                     && held
                         .as_ref()

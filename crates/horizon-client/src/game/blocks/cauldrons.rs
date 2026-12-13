@@ -51,6 +51,7 @@ impl Game<'_> {
                 game: self,
                 slot,
                 dropper: None,
+                drop_overflow: true,
             };
             let result =
                 cauldron::interact_selected(&state, under_water, entry.as_ref(), &mut hand);
@@ -104,6 +105,7 @@ impl Game<'_> {
                 game,
                 slot,
                 dropper: Some(player),
+                drop_overflow: true,
             };
             let result =
                 cauldron::interact_selected(&state, under_water, entry.as_ref(), &mut hand);
