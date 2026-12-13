@@ -671,6 +671,12 @@ fn player_hurt(player: Option<&PlayerView>, e: &MobEvent) -> bool {
     }
 }
 
+/// The armadillo scenarios run NoAI, so its brain never ticks: the default
+/// activity stays and no memory is ever set, which is what the oracle prints.
+fn armadillo_brain(m: &Mob) -> Option<(String, String)> {
+    (m.species() == Species::Armadillo).then(|| ("core|idle".to_string(), String::new()))
+}
+
 /// `player_down`: the scenario's player is no valid target (creative, or
 /// killed this tick).
 fn print(out: &mut String, t: i32, i: usize, m: &Mob, player_down: bool, now: i64) {
@@ -778,7 +784,8 @@ fn print(out: &mut String, t: i32, i: usize, m: &Mob, player_down: bool, now: i6
     let brain = horizon_client::mobs::villager_brain::describe(m)
         .or_else(|| horizon_client::mobs::warden_brain::describe(m))
         .or_else(|| horizon_client::mobs::monster_brain::describe(m))
-        .or_else(|| horizon_client::mobs::animal_brain::describe(m));
+        .or_else(|| horizon_client::mobs::animal_brain::describe(m))
+        .or_else(|| armadillo_brain(m));
     if let Some((acts, mem)) = brain {
         let _ = write!(out, "\tact {acts}\tmem {mem}");
     }
@@ -1126,6 +1133,11 @@ pub fn main() -> horizon_client::Result<()> {
                 // The oracle draws the constructor's cooldowns again once seeded.
                 horizon_client::mobs::bee::draw_cooldowns(&mut m);
             }
+            if m.species() == Species::Armadillo {
+                // The oracle delays the brain's sensors again with the seeded
+                // random, in BRAIN_PROVIDER order.
+                horizon_client::mobs::armadillo::delay_sensors(&mut m);
+            }
             if horizon_client::mobs::monster_brain::has_brain(m.species()) {
                 // The oracle delays the sensors again with the seeded random
                 // and seeds RunOne's shuffles with the mob's seed.
@@ -1341,6 +1353,43 @@ pub fn main() -> horizon_client::Result<()> {
                 );
                 p.look = [f64::from(sin), -0.0, f64::from(cos)];
                 p.yaw = yaw;
+            }
+            // The oracle's level generates the flat chunks a mob drifts or
+            // teleports into (a random teleport reaches 32 blocks); top up
+            // the flat chunks around each mob so the loaded-chunk check a
+            // teleport makes sees the same ground the oracle lands on.
+            let mut near: Vec<(i32, i32)> = Vec::new();
+            for m in mobs.iter().filter(|m| !m.removed) {
+                let mcx = (m.position.x.floor() as i32).div_euclid(16);
+                let mcz = (m.position.z.floor() as i32).div_euclid(16);
+                for cz in mcz - R..=mcz + R {
+                    for cx in mcx - R..=mcx + R {
+                        near.push((cx, cz));
+                    }
+                }
+            }
+            near.sort_unstable();
+            near.dedup();
+            for (cx, cz) in near {
+                if world.chunks.contains_key(&(cx, cz)) {
+                    continue;
+                }
+                let mut chunk = Chunk::empty(cx, cz);
+                for qy in 0..HEIGHT / 4 {
+                    for qz in 0..4 {
+                        for qx in 0..4 {
+                            chunk.set_biome_cell(qx, qy, qz, plains);
+                        }
+                    }
+                }
+                world.chunks.insert((cx, cz), Arc::new(chunk));
+                for z in 0..16 {
+                    for x in 0..16 {
+                        for (y, layer) in layers.iter().enumerate() {
+                            world.set(cx * 16 + x, MIN_Y + y as i32, cz * 16 + z, *layer)?;
+                        }
+                    }
+                }
             }
             let mut snapshot: Vec<Seen> = mobs
                 .iter()
