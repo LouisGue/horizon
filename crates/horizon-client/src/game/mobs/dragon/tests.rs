@@ -1776,16 +1776,25 @@ fn a_dying_remote_dragon_puffs_every_ten_ticks() {
                 .count()
         };
         game.particles.created_requests = Some(Vec::new());
-        for _ in 0..10 {
+        for _ in 0..9 {
             game.tick_remote_dragon(None);
         }
-        assert_eq!(puffs(game), 1, "one puff by dying time 10");
+        assert_eq!(puffs(game), 0, "no puff before dying time 10");
         game.particles.created_requests = Some(Vec::new());
-        for _ in 0..10 {
+        game.tick_remote_dragon(None);
+        assert_eq!(puffs(game), 1, "the tenth tick puffs");
+        game.particles.created_requests = Some(Vec::new());
+        for _ in 0..9 {
             game.tick_remote_dragon(None);
         }
-        assert_eq!(puffs(game), 1, "one puff by dying time 20");
+        assert_eq!(puffs(game), 0, "no puff before dying time 20");
+        game.particles.created_requests = Some(Vec::new());
+        game.tick_remote_dragon(None);
+        assert_eq!(puffs(game), 1, "puffs again at dying time 20");
+        game.particles.created_requests = Some(Vec::new());
+        game.tick_remote_dragon(None);
+        assert_eq!(puffs(game), 0, "the twenty-first tick does not puff");
         let d = game.dragon.as_ref().expect("dragon");
-        assert!(matches!(d.phase, Phase::Dying { time: 20, .. }));
+        assert!(matches!(d.phase, Phase::Dying { time: 21, .. }));
     });
 }
