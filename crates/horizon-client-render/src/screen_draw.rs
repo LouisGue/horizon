@@ -794,8 +794,8 @@ impl TextField {
         }
         self.display = display.clamp(0, len as isize) as usize;
     }
-    /// `getWordPosition(dir, from)`: past the next space run, or back to the
-    /// start of the word.
+    /// `getWordPosition(dir, from)`: past the next whitespace run, or back to
+    /// the start of the word.
     pub fn word_position(&self, dir: isize, from: usize) -> usize {
         crate::ui::word_position(&self.value, dir, from)
     }

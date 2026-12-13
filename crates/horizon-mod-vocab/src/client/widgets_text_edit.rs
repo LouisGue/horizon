@@ -259,24 +259,27 @@ pub fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
-/// `EditBox.getWordPosition(dir, from)`: the character index `dir` words away
-/// from `from`. Forward, past the rest of the word and its spaces; backward,
-/// over any spaces to the start of the word.
+/// `StringSplitter.getWordPosition(dir, from)` (the step `EditBox`'s word
+/// moves take): the character index `dir` words away from `from`. Forward,
+/// past the rest of the word and its whitespace; backward, over any
+/// whitespace to the start of the word. A line break separates words here
+/// too, so a single-line field holding one set by `set_value` steps over it
+/// as a separator, not as part of the word.
 pub fn word_position(value: &str, dir: isize, from: usize) -> usize {
     let chars: Vec<char> = value.chars().collect();
     let mut pos = from.min(chars.len());
     if dir < 0 {
-        while pos > 0 && chars[pos - 1] == ' ' {
+        while pos > 0 && java_whitespace(chars[pos - 1]) {
             pos -= 1;
         }
-        while pos > 0 && chars[pos - 1] != ' ' {
+        while pos > 0 && !java_whitespace(chars[pos - 1]) {
             pos -= 1;
         }
     } else {
-        while pos < chars.len() && chars[pos] != ' ' {
+        while pos < chars.len() && !java_whitespace(chars[pos]) {
             pos += 1;
         }
-        while pos < chars.len() && chars[pos] == ' ' {
+        while pos < chars.len() && java_whitespace(chars[pos]) {
             pos += 1;
         }
     }
@@ -412,14 +415,20 @@ mod tests {
         assert_eq!((all.cursor, all.highlight), (2, 2));
     }
 
-    /// A double click's word, and the multi-line word rule that any whitespace splits.
+    /// A double click's word, and the word rule that any whitespace splits —
+    /// a line break in a single-line field's value separates words too
+    /// (`StringSplitter.getWordPosition`), while a no-break space does not
+    /// (`Character.isWhitespace`).
     #[test]
-    fn words_split_at_spaces_or_at_any_whitespace_when_multiline() {
+    fn words_split_at_any_whitespace() {
         let edit = field("alpha beta gamma");
         assert_eq!(edit.word_at(7), (6, 11));
+        let page = field("a\nbc d");
+        assert_eq!(page.word_position_from(1, 0), 2);
+        assert_eq!(word_position("one\ntwo", -1, 7), 4);
+        assert_eq!(word_position("one\ttwo", 1, 0), 4);
+        assert_eq!(word_position("one\u{a0}two", 1, 0), 7);
         let mut page = field("a\nbc d");
-        // A single-line field splits at spaces only, so the line break is part of the word.
-        assert_eq!(page.word_position_from(1, 0), 5);
         page.multiline = true;
         assert_eq!(page.word_position_from(1, 0), 2);
         assert_eq!(multiline_word_position("", 1, 0), 0);
