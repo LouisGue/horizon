@@ -23,7 +23,7 @@ pub fn main() -> Result<()> {
             // One stored double per line: the whole percent in Horizon's
             // PanoramaSpeed label for it (the shared percent helper), as the
             // percent after the label's ": " separator.
-            write!(out, "== percent.txt\n")?;
+            writeln!(out, "== percent.txt")?;
             let bytes = fs::read(&path)?;
             let text = String::from_utf8_lossy(&bytes);
             for line in text.lines() {
