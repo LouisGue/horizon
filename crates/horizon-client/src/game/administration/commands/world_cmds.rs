@@ -758,7 +758,7 @@ impl Game<'_> {
             // `ResourceKeyArgument.getRegistryKey`: an unregistered pattern fails.
             let Some(at) = patterns.iter().position(|(name, _)| name == &wanted) else {
                 return Err(horizon_client::command::CommandError::new(Text::literal(
-                    format!("Invalid pattern{wanted}"),
+                    format!("Invalid pattern {wanted}"),
                 )));
             };
             let only = patterns.remove(at);
