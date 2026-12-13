@@ -2831,24 +2831,22 @@ impl Game<'_> {
             }
             Phase::Dying { target, time } => {
                 // `DragonDeathPhase.doClientTick` on the integrated dragon's
-                // client copy: an explosion puff every 10 ticks through the
-                // whole dying flight, tested on the old time before the
-                // server tick's increment. The remote copy draws the same
-                // puff in `remote_dragon_phase_tick`.
+                // client copy: `++time` first, then an explosion puff when
+                // the new time is a multiple of 10, through the whole dying
+                // flight. The remote copy draws the same puff in
+                // `remote_dragon_phase_tick`.
+                *time += 1;
                 if *time % 10 == 0 {
-                    let r = &mut self.dragon.as_mut().expect("dragon").client_random;
-                    let o = [
-                        f64::from((r.next_float() - 0.5) * 8.0),
-                        f64::from((r.next_float() - 0.5) * 4.0),
-                        f64::from((r.next_float() - 0.5) * 8.0),
-                    ];
+                    let o = {
+                        let d = self.dragon.as_mut().expect("dragon");
+                        dying_puff_offset(&mut d.client_random)
+                    };
                     self.particles.add(
                         &ParticleOptions::simple(ParticleType::ExplosionEmitter),
                         [pos.x + o[0], pos.y + 2.0 + o[1], pos.z + o[2]],
                         [0.0; 3],
                     );
                 }
-                *time += 1;
                 let t = *target.get_or_insert(Vec3::new(
                     0.5,
                     f64::from(self.motion_blocking_no_leaves(0, 0)),
@@ -3757,6 +3755,16 @@ impl Game<'_> {
     pub(super) fn boss_music(&self) -> bool {
         self.boss_overlay.should_play_music()
     }
+}
+/// `DragonDeathPhase.doClientTick`'s puff offset from the dragon: three of
+/// its draws widened from the float rolls, `(nextFloat() - 0.5) * 8`,
+/// `* 4` and `* 8`.
+fn dying_puff_offset(random: &mut LegacyRandom) -> [f64; 3] {
+    [
+        f64::from((random.next_float() - 0.5) * 8.0),
+        f64::from((random.next_float() - 0.5) * 4.0),
+        f64::from((random.next_float() - 0.5) * 8.0),
+    ]
 }
 /// `DragonLandingPhase.doClientTick` and `DragonSittingFlamingPhase.doClientTick`:
 /// the dragon-breath particles one tick of `doClientTick` spawns at the head, as
@@ -5347,16 +5355,13 @@ impl Game<'_> {
         let mut growl = None;
         match &mut d.phase {
             Phase::Dying { time, .. } => {
+                // `DragonDeathPhase.doClientTick`: `++time`, then a puff
+                // when the new time is a multiple of 10.
+                *time += 1;
                 if *time % 10 == 0 {
-                    let r = &mut d.random;
-                    let o = [
-                        f64::from((r.next_float() - 0.5) * 8.0),
-                        f64::from((r.next_float() - 0.5) * 4.0),
-                        f64::from((r.next_float() - 0.5) * 8.0),
-                    ];
+                    let o = dying_puff_offset(&mut d.random);
                     emitter = Some([at[0] + o[0], at[1] + 2.0 + o[1], at[2] + o[2]]);
                 }
-                *time += 1;
             }
             Phase::Attacking { .. } => {
                 growl = Some(0.8 + d.random.next_float() * 0.3);

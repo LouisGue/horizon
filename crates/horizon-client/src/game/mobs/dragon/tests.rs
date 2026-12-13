@@ -1705,9 +1705,9 @@ fn an_aborted_respawn_leaves_the_surviving_portal_crystals_beams_on() {
 }
 
 /// `DragonDeathPhase.doClientTick` on the integrated (single-player) dragon:
-/// an explosion puff on the first dying tick and then every 10 ticks through
-/// the flight, while the health-1 server tick keeps it flying. Three puffs
-/// in 21 ticks (times 0, 10, 20), and none between.
+/// `++time` first, so an explosion puff at dying times 10 and 20 through
+/// the flight (none on the first tick), while the health-1 server tick
+/// keeps it flying.
 #[test]
 #[ignore = "daily"]
 fn a_dying_integrated_dragon_puffs_every_ten_ticks() {
@@ -1730,17 +1730,62 @@ fn a_dying_integrated_dragon_puffs_every_ten_ticks() {
                 .count()
         };
         game.particles.created_requests = Some(Vec::new());
+        for _ in 0..9 {
+            game.tick_dragon();
+        }
+        assert_eq!(puffs(game), 0, "no puff before dying time 10");
+        game.particles.created_requests = Some(Vec::new());
+        game.tick_dragon();
+        assert_eq!(puffs(game), 1, "the tenth tick puffs");
+        game.particles.created_requests = Some(Vec::new());
         for _ in 0..10 {
             game.tick_dragon();
         }
-        assert_eq!(puffs(game), 1, "only the first tick puffs");
+        assert_eq!(puffs(game), 1, "puffs again at dying time 20");
         game.particles.created_requests = Some(Vec::new());
-        for _ in 0..11 {
-            game.tick_dragon();
-        }
-        assert_eq!(puffs(game), 2, "puffs again at dying times 10 and 20");
+        game.tick_dragon();
+        assert_eq!(puffs(game), 0, "the twenty-first tick does not puff");
         let d = game.dragon.as_ref().expect("dragon");
         assert_eq!(d.health, 1.0, "still in the dying flight");
         assert!(matches!(d.phase, Phase::Dying { time: 21, .. }));
+    });
+}
+
+/// `DragonDeathPhase.doClientTick` on a remote (multiplayer) dragon: the
+/// same `++time` cadence as the integrated dragon — a puff at dying times
+/// 10 and 20, none on the first tick.
+#[test]
+#[ignore = "daily"]
+fn a_dying_remote_dragon_puffs_every_ten_ticks() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        let _ = game.dragon.extract();
+        let mut dragon = Dragon::new(Vec3::new(100.5, 100.0, 100.5), 0.0, 0);
+        dragon.health = 1.0;
+        dragon.phase = Phase::Dying {
+            target: Some(Vec3::new(0.5, 100.0, 0.5)),
+            time: 0,
+        };
+        game.dragon.replace(dragon);
+        let puffs = |game: &mut Game<'_>| {
+            game.particles
+                .created_requests
+                .take()
+                .unwrap()
+                .iter()
+                .filter(|(o, _, _)| o.ty == ParticleType::ExplosionEmitter)
+                .count()
+        };
+        game.particles.created_requests = Some(Vec::new());
+        for _ in 0..10 {
+            game.tick_remote_dragon(None);
+        }
+        assert_eq!(puffs(game), 1, "one puff by dying time 10");
+        game.particles.created_requests = Some(Vec::new());
+        for _ in 0..10 {
+            game.tick_remote_dragon(None);
+        }
+        assert_eq!(puffs(game), 1, "one puff by dying time 20");
+        let d = game.dragon.as_ref().expect("dragon");
+        assert!(matches!(d.phase, Phase::Dying { time: 20, .. }));
     });
 }
