@@ -1348,3 +1348,24 @@ fn transfer_captions_round_decimal_midpoints_half_up() {
     assert_eq!(human_readable(2560), "3 KB");
     assert_eq!(human_readable(1_342_177_280), "1.3 GB");
 }
+
+/// `AbstractSliderButton.onRelease` plays the down sound on every release of a
+/// held slider: the settings distance sliders and the slot-options /
+/// edit-code sliders report the release, and a release holding nothing is silent.
+#[test]
+fn releasing_a_held_realms_slider_reports_the_click_once() {
+    let mut screen = listed(Vec::new());
+    assert!(!screen.release(), "nothing held, no click");
+
+    screen.settings_slider = Some(0);
+    assert!(screen.release(), "the render-distance slider clicks");
+    assert_eq!(screen.settings_slider, None);
+    assert!(!screen.release(), "already released");
+
+    screen.other_slider = Some(1);
+    assert!(screen.release(), "the spawn-protection slider clicks");
+    assert_eq!(screen.other_slider, None);
+
+    screen.other_slider = Some(2);
+    assert!(screen.release(), "the expiration slider clicks");
+}

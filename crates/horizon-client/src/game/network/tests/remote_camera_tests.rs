@@ -493,3 +493,62 @@ fn an_ender_dragon_holds_the_camera_at_its_own_distance() {
     assert_eq!(living.camera_distance, 16.0);
     assert_eq!(living.scale, 1.0);
 }
+
+/// `Hud.updateVignetteBrightness` reads the camera entity's eye
+/// (`getCameraEntity().getEyeY()`): while a server camera holds another
+/// entity the vignette eases from that entity's eyes, and naming the player
+/// itself puts the view — and the eye — back on the player.
+#[test]
+#[ignore = "daily"]
+fn the_camera_eye_is_the_spectated_entitys_while_spectating() {
+    use crate::game::native_client_session::tests::logged_client;
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use horizon_client::motion::PlayerMotion;
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+
+    with_client_game(|game| {
+        let _server = logged_client(game);
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+        let player_eye = game.eye_position().expect("the local player");
+        assert_eq!(
+            game.camera_eye_position(),
+            Some(player_eye),
+            "no server camera: the player's own eye"
+        );
+
+        let kind = game
+            .remote
+            .as_ref()
+            .unwrap()
+            .builtin
+            .get("minecraft:entity_type")
+            .unwrap()
+            .id("minecraft:creeper")
+            .unwrap();
+        game.handle_packet(C::AddEntity(play::AddEntity {
+            id: 31,
+            uuid: 31,
+            kind,
+            position: [10.0, 64.0, 12.0],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        }))
+        .unwrap();
+        game.remote_set_camera(31);
+        let eye = game.camera_eye_position().expect("the spectated creeper");
+        assert_eq!((eye[0], eye[2]), (10.0, 12.0), "the creeper's column");
+        assert!(eye[1] > 64.0, "above its feet by its eye height: {eye:?}");
+        assert_ne!(eye, player_eye, "not the local player's eye");
+
+        game.remote_set_camera(7);
+        assert_eq!(
+            game.camera_eye_position(),
+            Some(player_eye),
+            "the camera naming the player itself returns to the player's eye"
+        );
+    });
+}
