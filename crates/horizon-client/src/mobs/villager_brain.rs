@@ -886,7 +886,10 @@ pub fn taken_poi_tickets(mobs: &[Mob]) -> std::collections::HashMap<[i32; 3], i3
         if !m.alive() || m.species() != Species::Villager {
             continue;
         }
-        let Some(mm) = mem_ref(m) else {
+        // A villager whose brain was never built (NoAI) still holds its
+        // tickets in the memories it was loaded with, as entity_nbt writes.
+        let saved = super::villager::ext(m).and_then(|e| e.saved_memories.as_deref());
+        let Some(mm) = mem_ref(m).or(saved) else {
             continue;
         };
         for p in [
@@ -4563,8 +4566,13 @@ mod poi_classification_tests {
         mem(&mut two).potential_job_site.set([5, 64, 5]);
         let mut cow = Mob::new(3, crate::mobs::sensor_scan_tests::kind(), Vec3::ZERO, 0.0);
         mem(&mut cow).home.set([1, 64, 1]);
-        let taken = taken_poi_tickets(&[one, two, cow]);
-        assert_eq!(taken.get(&[1, 64, 1]), Some(&2));
+        // A NoAI villager: no brain, its claims stay in the loaded memories.
+        let mut four = Mob::new(4, kind.clone(), Vec3::ZERO, 0.0);
+        let mut saved = Memories::default();
+        saved.home.set([1, 64, 1]);
+        crate::mobs::villager::ext_mut(&mut four).saved_memories = Some(Box::new(saved));
+        let taken = taken_poi_tickets(&[one, two, cow, four]);
+        assert_eq!(taken.get(&[1, 64, 1]), Some(&3));
         assert_eq!(taken.get(&[5, 64, 5]), Some(&2));
         assert_eq!(taken.get(&[9, 64, 9]), Some(&1));
         assert_eq!(taken.len(), 3);
