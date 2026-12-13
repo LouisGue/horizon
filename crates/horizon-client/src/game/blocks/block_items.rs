@@ -355,7 +355,7 @@ impl Game<'_> {
                 stack.item,
             ));
         }
-        self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
         observer.transaction(
             &Transaction::new(tick, actor, Cause::Place)
                 .before(&before)

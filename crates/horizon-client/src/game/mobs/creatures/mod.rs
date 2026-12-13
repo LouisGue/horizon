@@ -6925,7 +6925,7 @@ impl Game<'_> {
             m.position.x.floor() as i32 >> 4,
             m.position.z.floor() as i32 >> 4,
         );
-        self.world.modified.insert(chunk);
+        self.world.mark_dirty(chunk);
         let sound = if locked {
             "minecraft:item.golden_dandelion.use"
         } else {
@@ -7447,7 +7447,7 @@ impl Game<'_> {
                 m.ai.jumping = false;
                 m.nav_stop();
                 clear_wolf_target = true;
-                self.world.modified.insert((
+                self.world.mark_dirty((
                     m.position.x.floor() as i32 >> 4,
                     m.position.z.floor() as i32 >> 4,
                 ));
@@ -7478,7 +7478,7 @@ impl Game<'_> {
                     self.pet_tamed(index);
                 }
                 let m = &self.mobs[index];
-                self.world.modified.insert((
+                self.world.mark_dirty((
                     m.position.x.floor() as i32 >> 4,
                     m.position.z.floor() as i32 >> 4,
                 ));
@@ -7519,7 +7519,7 @@ impl Game<'_> {
                 if m.extra.tame && m.extra.owner == Some(acting) && !(is_food && takes_food(m)) =>
             {
                 m.extra.sitting = !m.extra.sitting;
-                self.world.modified.insert((
+                self.world.mark_dirty((
                     m.position.x.floor() as i32 >> 4,
                     m.position.z.floor() as i32 >> 4,
                 ));
@@ -7533,7 +7533,7 @@ impl Game<'_> {
                     && !parrot_poisonous =>
             {
                 m.extra.sitting = !m.extra.sitting;
-                self.world.modified.insert((
+                self.world.mark_dirty((
                     m.position.x.floor() as i32 >> 4,
                     m.position.z.floor() as i32 >> 4,
                 ));
@@ -7559,7 +7559,7 @@ impl Game<'_> {
                     self.pet_tamed(index);
                 }
                 let m = &self.mobs[index];
-                self.world.modified.insert((
+                self.world.mark_dirty((
                     m.position.x.floor() as i32 >> 4,
                     m.position.z.floor() as i32 >> 4,
                 ));

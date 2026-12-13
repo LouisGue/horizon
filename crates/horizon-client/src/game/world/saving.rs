@@ -183,7 +183,7 @@ impl Game<'_> {
                 provenance_pot(&mut view, &mut self.world, world_items!(self), at);
             }
             if view.changed_ids() {
-                self.world.modified.insert((cx, cz));
+                self.world.mark_dirty((cx, cz));
             }
             self_ids.extend(view.finish());
             census.push((Place::Chunk { dim, cx, cz }, self_ids));
