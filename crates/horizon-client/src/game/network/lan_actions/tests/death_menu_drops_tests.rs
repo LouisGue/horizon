@@ -322,8 +322,9 @@ fn a_dead_players_chest_closes_and_its_cursor_drops_where_it_died() {
 }
 
 /// Quarantine keeps a held stack with its holder through the death (`drop_inventory`):
-/// a held cursor stack and a held 2x2 grid stack stay in custody, in whatever slot
-/// custody puts them, while the non-held grid stacks drop where the guest died.
+/// a held cursor stack stays in custody (a free slot, else the cursor) and a held 2x2
+/// grid stack keeps its grid slot, while the non-held grid stacks drop where the guest
+/// died.
 #[test]
 #[ignore = "daily"]
 fn a_dead_players_held_cursor_and_grid_stay_in_custody_while_the_rest_drops() {
@@ -398,6 +399,7 @@ fn a_dead_players_held_cursor_and_grid_stay_in_custody_while_the_rest_drops() {
                 .inventory
                 .iter()
                 .chain(g.armor.iter())
+                .chain(g.craft_grid.iter())
                 .chain([&g.offhand, &g.carried])
                 .flatten()
                 .map(|s| s.stack_id.raw())
@@ -411,6 +413,12 @@ fn a_dead_players_held_cursor_and_grid_stay_in_custody_while_the_rest_drops() {
             assert_eq!(
                 custody.iter().filter(|&&id| id == grid_id).count(),
                 1,
+                "{case}"
+            );
+            // A held grid stack keeps its slot through the death and the respawn.
+            assert_eq!(
+                g.craft_grid[0].as_ref().map(|s| s.stack_id.raw()),
+                Some(grid_id),
                 "{case}"
             );
             assert!(g.craft_result.is_none(), "{case}");
