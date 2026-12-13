@@ -71,6 +71,29 @@ pub(super) fn clamp_structure_block_bounds(
     )
 }
 
+/// `SharedConstants.DEBUG_STRUCTURE_EDIT_MODE`, read the way Horizon reads
+/// its other vanilla debug flags (`HORIZON_DISABLE_BLENDING` for
+/// `DEBUG_DISABLE_BLENDING`, `HORIZON_DEV_COMMANDS` for `DEBUG_DEV_COMMANDS`):
+/// off unless the environment variable is set.
+fn debug_structure_edit_mode() -> bool {
+    std::env::var_os("HORIZON_DEBUG_STRUCTURE_EDIT_MODE").is_some()
+}
+
+/// The inclusive corners of `BlockPos.betweenClosed(mutable, mutable.offset(size))`
+/// for `StructureBlockEntity.placeStructure`'s debug fill: both corners are
+/// in the box, so a structure of `size` fills `size + 1` cells per axis.
+fn debug_structure_fill_range(origin: [i32; 3], size: [i32; 3]) -> ([i32; 3], [i32; 3]) {
+    let mut lo = origin;
+    let mut hi = origin;
+    for i in 0..3 {
+        // `betweenClosed` walks from the lesser corner to the greater, so a
+        // negative size swaps the corners rather than filling nothing.
+        lo[i] = origin[i].min(origin[i] + size[i]);
+        hi[i] = origin[i].max(origin[i] + size[i]);
+    }
+    (lo, hi)
+}
+
 impl Game<'_> {
     /// `BlockEntityWithBoundingBoxRenderer`: for a player who may use game
     /// master blocks (or a spectator), each structure block's box and, with
@@ -387,9 +410,45 @@ impl Game<'_> {
             return;
         };
         let at = BlockPos::new(pos.0 + b.pos[0], pos.1 + b.pos[1], pos.2 + b.pos[2]);
+        if debug_structure_edit_mode() {
+            self.debug_fill_structure_voids(at, b.size);
+        }
         let mut settings = load_settings(b.mirror, b.rotation, b.integrity, b.seed, b.strict);
         settings.ignore_entities = b.ignore_entities;
         self.place_template_entry(entry, at, settings, b.mirror, b.rotation);
+    }
+
+    /// `StructureBlockEntity.placeStructure` under
+    /// `SharedConstants.DEBUG_STRUCTURE_EDIT_MODE`: every supplied position
+    /// in `BlockPos.betweenClosed(at, at.offset(size))` becomes the default
+    /// structure-void state (flags 2) before the template places over it, so
+    /// a structure editor sees the whole extent the template did not fill.
+    fn debug_fill_structure_voids(&mut self, at: BlockPos, size: [i32; 3]) {
+        let Some(void) = self
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:structure_void")
+        else {
+            return;
+        };
+        let (lo, hi) = debug_structure_fill_range([at.x, at.y, at.z], size);
+        self.with_level(|behaviours, level, ticks| {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    for x in lo[0]..=hi[0] {
+                        behaviours.set_block(
+                            level,
+                            ticks,
+                            BlockPos::new(x, y, z),
+                            void,
+                            flags::UPDATE_CLIENTS,
+                        );
+                    }
+                }
+            }
+        });
+        let _ = self.process_level_events();
     }
 
     /// `StructureTemplate.placeInWorld` of a template at `at`: the entities
@@ -769,5 +828,18 @@ mod tests {
         let (off, sz) = clamp_structure_block_bounds([-200, 60, 200], [130, -10, 127], 127);
         assert_eq!(off, [-127, 60, 127]);
         assert_eq!(sz, [127, 0, 127]);
+    }
+
+    #[test]
+    fn debug_structure_fill_covers_the_inclusive_box() {
+        // `BlockPos.betweenClosed(pos, pos.offset(size))` includes both
+        // corners: a 2x4x2 structure fills 3x5x3 cells.
+        let (lo, hi) = debug_structure_fill_range([10, 64, -5], [2, 4, 2]);
+        assert_eq!(lo, [10, 64, -5]);
+        assert_eq!(hi, [12, 68, -3]);
+        // A negative size walks the other way; `betweenClosed` swaps corners.
+        let (lo, hi) = debug_structure_fill_range([10, 64, -5], [-2, 0, -2]);
+        assert_eq!(lo, [8, 64, -7]);
+        assert_eq!(hi, [10, 64, -5]);
     }
 }
