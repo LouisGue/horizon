@@ -619,10 +619,11 @@ impl Game<'_> {
         self.save_level_pass(true, false)
     }
 
-    /// Publish the tickets the living villagers hold, so the POI records this
-    /// save queues write each record's live `free_tickets` (`PoiSection.pack`)
-    /// instead of its type's max. Called before every chunk save below.
-    pub(super) fn install_poi_claim_snapshot(&self) {
+    /// Publish the tickets the living villagers hold, so the POI records a
+    /// chunk save queues write each record's live `free_tickets`
+    /// (`PoiSection.pack`) instead of its type's max. Called before every
+    /// chunk save queues its records, eager saves included.
+    pub(crate) fn install_poi_claim_snapshot(&self) {
         self.save.install_poi_claim_snapshot(std::sync::Arc::new(
             crate::mobs::villager_brain::taken_poi_tickets(&self.mobs),
         ));
@@ -638,6 +639,10 @@ impl Game<'_> {
         self.save_border();
         self.save_chunk_tickets()?;
         let deadline = Instant::now() + Duration::from_secs(30);
+        // Fresh chunks this writes through `save_finished` save their POI
+        // records too, so the snapshot is installed before the loop as well
+        // as before the modified chunks below.
+        self.install_poi_claim_snapshot();
         loop {
             match self
                 .streaming
