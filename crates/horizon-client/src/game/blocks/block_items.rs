@@ -1061,6 +1061,43 @@ mod styled_name_model_tests {
         });
     }
 
+    /// An unload census runs after streaming removed the column: the ID it
+    /// assigns to a legacy stack must still queue the chunk for its unload
+    /// save, or the ID is lost when the block entities drop unsaved.
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_unload_census_queues_the_removed_chunk_for_saving() {
+        with_provenance_box(|game, _sink, _pos, _id| {
+            assert!(game.run_command(r#"setblock 4 64 5 minecraft:shulker_box{Items:[{Slot:3b,id:"minecraft:diamond_sword",count:1}]}"#));
+            let key = (4, 64, 5);
+            // A legacy stack already in the box: reset directly, so no
+            // command path has minted it an ID.
+            game.world.block_entities.get_mut(&key).unwrap().slots_mut()[3] =
+                Some(ItemStack::new("minecraft:diamond_sword", 1));
+            assert!(
+                !game.world.block_entities.get(&key).unwrap().slots()[3]
+                    .as_ref()
+                    .unwrap()
+                    .stack_id
+                    .is_tracked()
+            );
+            game.world.modified.clear();
+            game.world.unload_chunk((0, 0));
+            game.collect_chunk_provenance([(0, 0)]).unwrap();
+            assert!(
+                game.world.block_entities.get(&key).unwrap().slots()[3]
+                    .as_ref()
+                    .unwrap()
+                    .stack_id
+                    .is_tracked()
+            );
+            assert!(
+                game.world.modified.contains(&(0, 0)),
+                "the unload census must queue the removed chunk for saving"
+            );
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn provenance_two_blasts_move_then_consume_the_shulker_shell() {
