@@ -199,6 +199,48 @@ impl Game<'_> {
         }
         let _ = self.handle_mob_events(up.into_iter().collect());
     }
+    /// `HappyGhast.addPassenger`: the goggles go down for the first passenger
+    /// aboard (`!isVehicle` before it joins), whoever rides — a player or a
+    /// mob, by click, `/ride` or a mod's `startRiding`. Call before the rider
+    /// is linked to `vehicle`; a click's own emission is in
+    /// [`Self::interact_happy_ghast`].
+    pub(in crate::game) fn happy_ghast_goggles_down(&mut self, vehicle: u32) {
+        if self.mount_passenger_count(vehicle) > 0 {
+            return;
+        }
+        let Some(m) = self.mobs.iter().find(|m| m.id == vehicle) else {
+            return;
+        };
+        if m.species() != Species::HappyGhast {
+            return;
+        }
+        let down = happy_ghast::goggles(true, m);
+        let _ = self.handle_mob_events(down.into_iter().collect());
+    }
+    /// `HappyGhast.removePassenger` for a mob (or general-row) rider getting
+    /// off: held still for half a second either way, and with no one aboard
+    /// (`!isVehicle` after the removal) the ghast forgets its home and the
+    /// goggles go up. Call after the rider is unlinked from `vehicle`; a
+    /// player's own getting-off is [`Self::dismount_happy_ghast`].
+    pub(in crate::game) fn happy_ghast_passenger_left(&mut self, vehicle: u32) {
+        let empty = self.mount_passenger_count(vehicle) == 0;
+        let up = {
+            let Some(m) = self.mobs.iter_mut().find(|m| m.id == vehicle) else {
+                return;
+            };
+            if m.species() != Species::HappyGhast {
+                return;
+            }
+            m.extra.counter = 10;
+            if empty {
+                m.ai.clear_home();
+                happy_ghast::goggles(false, m)
+            } else {
+                None
+            }
+        };
+        let _ = self.handle_mob_events(up.into_iter().collect());
+    }
     /// `DriedGhastBlock.spawnGhastling`: a ghastling facing the way the block did.
     pub(super) fn spawn_ghastling(&mut self, pos: [i32; 3], state: BlockStateId) {
         let at = [

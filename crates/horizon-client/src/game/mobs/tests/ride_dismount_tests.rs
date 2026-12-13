@@ -250,6 +250,78 @@ fn a_mob_that_boards_a_happy_ghast_after_its_player_takes_the_next_seat() {
     assert_ne!(at.z, ghast.z + riders::happy_ghast_attachment(0)[2]);
 }
 
+/// `HappyGhast.addPassenger` / `removePassenger` by `/ride`: the first mob
+/// passenger aboard puts the goggles down, a second aboard plays nothing,
+/// the first of two getting off plays nothing and keeps the ghast's home,
+/// and the last one off puts the goggles up, forgets the home and holds the
+/// ghast still — the same gates as clicking to ride, for a mob rider too.
+#[test]
+#[ignore = "daily"]
+fn a_ride_mount_goggles_only_for_the_first_on_and_last_off() {
+    let mut resources = None;
+    let Some(mut game) = super::tests::server_game(&mut resources) else {
+        return;
+    };
+    scene(&mut game);
+    let id = ghast(&mut game);
+    assert!(game.run_command(
+        "summon minecraft:pig 4.5 64 8.5 {NoAI:1b,UUID:[I;51774,0,0,8]}"
+    ));
+    assert!(game.run_command(
+        "summon minecraft:pig 12.5 64 8.5 {NoAI:1b,UUID:[I;51774,0,0,9]}"
+    ));
+    let pig1 = "0000ca3e-0000-0000-0000-000000000008";
+    let pig2 = "0000ca3e-0000-0000-0000-000000000009";
+    let heard = |count: &Game, what: &str| {
+        count
+            .audio
+            .capture
+            .as_ref()
+            .map_or(0, |sounds| {
+                sounds.iter().filter(|s| s.event.ends_with(what)).count()
+            })
+    };
+    let clear = |game: &mut Game| {
+        if let Some(c) = game.audio.capture.as_mut() {
+            c.clear();
+        }
+    };
+    game.audio.capture = Some(Vec::new());
+    // The first mob aboard: the goggles go down.
+    assert!(game.run_command(&format!("ride {pig1} mount {GHAST}")));
+    assert_eq!(heard(&game, "harness_goggles_down"), 1, "goggles down for the first rider");
+    assert_eq!(heard(&game, "harness_goggles_up"), 0);
+    // Give the ghast a home: only the last rider leaving forgets it.
+    let home = ([8, 64, 8], 8);
+    game.mobs
+        .iter_mut()
+        .find(|m| m.id == id)
+        .expect("the ghast")
+        .ai
+        .home = Some(home);
+    // A second mob aboard: no sound.
+    clear(&mut game);
+    assert!(game.run_command(&format!("ride {pig2} mount {GHAST}")));
+    assert_eq!(heard(&game, "harness_goggles_down"), 0, "no goggles down for a later rider");
+    // The first of the two gets off: no sound, home kept.
+    clear(&mut game);
+    assert!(game.run_command(&format!("ride {pig1} dismount")));
+    assert_eq!(heard(&game, "harness_goggles_up"), 0, "no goggles up while a rider stays");
+    assert_eq!(
+        game.mobs.iter().find(|m| m.id == id).expect("the ghast").ai.home,
+        Some(home),
+        "the home survives a dismount while a rider stays aboard"
+    );
+    // The last one off: the goggles go up, the home is forgotten, and the
+    // ghast is held still for ten ticks.
+    clear(&mut game);
+    assert!(game.run_command(&format!("ride {pig2} dismount")));
+    assert_eq!(heard(&game, "harness_goggles_up"), 1, "goggles up when the last rider leaves");
+    let ghast = game.mobs.iter().find(|m| m.id == id).expect("the ghast");
+    assert_eq!(ghast.ai.home, None, "the home is forgotten when the last rider leaves");
+    assert_eq!(ghast.extra.counter, 10, "removePassenger holds the ghast still");
+}
+
 /// A stone floor whose top is y 64 except at the `holes`, and the `boxes`
 /// listed: each a cell with its collision box's bottom and top inside it (a
 /// full block 0 to 1, a top slab 0.5 to 1, a fence 0 to 1.5).
