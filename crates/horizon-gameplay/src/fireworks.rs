@@ -53,6 +53,9 @@ pub struct Rocket {
     pub horizontal_collision: bool,
     /// `Projectile.hasBeenShot`: its first tick posts `projectile_shoot`.
     pub has_been_shot: bool,
+    /// `Projectile.canBreak`: the decoded adventure-mode break predicate,
+    /// kept from its save; a launched rocket takes none from its stack.
+    pub can_break: Option<horizon_core::nbt::Tag>,
     /// `Entity.isSilent`: no launch sound.
     pub silent: bool,
     /// `Entity.fallDistance`.
@@ -94,6 +97,7 @@ impl Rocket {
             horizontal_collision: false,
             // The server posts the shot.
             has_been_shot: true,
+            can_break: None,
             silent: false,
             fall_distance: 0.0,
             stuck: Vec3::ZERO,
@@ -131,6 +135,7 @@ impl Rocket {
                 left_owner: self.left_owner,
                 on_ground: self.on_ground,
                 has_been_shot: self.has_been_shot,
+                can_break: self.can_break.as_ref(),
                 fall_distance: self.fall_distance,
             },
             uuid,
@@ -166,6 +171,7 @@ impl Rocket {
             on_ground: r.on_ground,
             horizontal_collision: false,
             has_been_shot: r.has_been_shot,
+            can_break: r.can_break,
             silent: r.silent,
             fall_distance: r.fall_distance,
             stuck: Vec3::ZERO,
@@ -180,6 +186,7 @@ impl Rocket {
         let loaded = Self::from_nbt(r);
         self.rotation = loaded.rotation;
         self.has_been_shot = loaded.has_been_shot;
+        self.can_break = loaded.can_break;
         self.silent = loaded.silent;
         self.position = loaded.position;
         self.previous = loaded.position;

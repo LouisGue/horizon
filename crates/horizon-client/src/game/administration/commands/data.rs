@@ -1008,7 +1008,9 @@ impl Game<'_> {
                             a.fire_ticks = fa.fire_ticks;
                             a.fall_distance = fa.fall_distance;
                             a.has_been_shot = fa.has_been_shot;
-                            a.can_break = fa.can_break.clone();
+                            // `Projectile.readAdditionalSaveData`'s can_break
+                            // (the predicate lives on the projectile).
+                            p.can_break.clone_from(&fresh.can_break);
                         }
                     });
                 } else {

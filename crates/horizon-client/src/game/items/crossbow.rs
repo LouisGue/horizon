@@ -238,6 +238,9 @@ impl Game<'_> {
         if let Some(a) = arrow.arrow.as_mut() {
             a.set_item(&horizon_client::arrows::drawn_ammo(ammo, false));
         }
+        // AbstractArrow's pickup constructor: the ammo's CAN_BREAK
+        // component becomes the arrow's break predicate.
+        arrow.apply_can_break_from_stack(ammo);
     }
     /// `CrossbowItem.onUseTick`'s `getProjectile` for a mob that finished
     /// charging `weapon` (pillagers and piglins: `Monster.getProjectile`). The
@@ -470,6 +473,9 @@ impl Game<'_> {
                     a.crossbow_hit_sound = true;
                     a.pierce = pierce;
                 }
+                // AbstractArrow's pickup constructor: the ammo's CAN_BREAK
+                // component becomes the arrow's break predicate.
+                arrow.apply_can_break_from_stack(ammo);
                 // Flame: `spawn_projectile` runs EnchantmentHelper.onProjectileSpawned
                 // for the weapon the arrow was fired from.
                 arrow.shoot_own(dir.to_array(), power, 1.0);
