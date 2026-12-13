@@ -94,11 +94,22 @@ impl Game<'_> {
     }
     /// `ItemUtils.createFilledResult(held, player, filled)` for the held stack.
     pub(super) fn filled_result(&mut self, filled: ItemStack) {
+        self.filled_result_inner(filled, true);
+    }
+    /// Remote prediction of `createFilledResult`: the hand and inventory
+    /// update at once, but what does not fit is not dropped locally — the
+    /// server's copy drops it with its own entity id, so a local drop
+    /// would stand beside it as a phantom second item until it despawns.
+    pub(super) fn filled_result_predicted(&mut self, filled: ItemStack) {
+        self.filled_result_inner(filled, false);
+    }
+    fn filled_result_inner(&mut self, filled: ItemStack, drop_overflow: bool) {
         let slot = self.held_slot();
         let mut held = HeldSlot {
             game: self,
             slot,
             dropper: None,
+            drop_overflow,
         };
         cauldron::create_filled_result(&mut held, filled, true);
     }
@@ -124,6 +135,10 @@ pub(super) struct HeldSlot<'g, 'a> {
     /// The UUID of the player a mod's write acts as: what doesn't fit waits for the root
     /// commit of an open transaction. None for the game's own use.
     pub(super) dropper: Option<u128>,
+    /// Whether what doesn't fit is dropped here. False only for remote
+    /// prediction (`filled_result_predicted`), where the server's drop is
+    /// the authoritative entity.
+    pub(super) drop_overflow: bool,
 }
 impl cauldron::Player for HeldSlot<'_, '_> {
     fn creative(&self) -> bool {
@@ -147,6 +162,9 @@ impl cauldron::Player for HeldSlot<'_, '_> {
             .any(|have| have.same_item_same_components(stack))
     }
     fn drop_stack(&mut self, stack: ItemStack) {
+        if !self.drop_overflow {
+            return;
+        }
         match self.dropper {
             Some(uuid) => self.game.drop_after_commit(uuid, stack),
             None => {

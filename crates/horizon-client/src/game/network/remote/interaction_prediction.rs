@@ -421,7 +421,10 @@ impl Game<'_> {
                 // for a honey bottle in this hand at once (the server's copy
                 // confirms it by inventory sync). Asked before `predict_use`
                 // applies the predicted honey reset. The shears branch is
-                // server-only and swaps nothing here.
+                // server-only and swaps nothing here. Overflow is not
+                // dropped locally (`filled_result_predicted`): the server
+                // drops the honey bottle with its own entity id, and a
+                // local drop would stand beside it as a phantom second item.
                 let beehive_bottle = vanilla_block
                     && held
                         .as_ref()
@@ -432,7 +435,7 @@ impl Game<'_> {
                 self.predict_use(&changes, seq);
                 if beehive_bottle {
                     self.with_hand(hand, |g| {
-                        g.filled_result(ItemStack::new("minecraft:honey_bottle", 1))
+                        g.filled_result_predicted(ItemStack::new("minecraft:honey_bottle", 1))
                     });
                 }
                 // LeverBlock.useWithoutItem on the client: the predicted pull puffs.
