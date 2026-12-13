@@ -674,7 +674,8 @@ fn player_hurt(player: Option<&PlayerView>, e: &MobEvent) -> bool {
 /// The armadillo scenarios run NoAI, so its brain never ticks: the default
 /// activity stays and no memory is ever set, which is what the oracle prints.
 fn armadillo_brain(m: &Mob) -> Option<(String, String)> {
-    (m.species() == Species::Armadillo).then(|| ("core|idle".to_string(), String::new()))
+    (m.species() == Species::Armadillo && m.no_ai)
+        .then(|| ("core|idle".to_string(), String::new()))
 }
 
 /// `player_down`: the scenario's player is no valid target (creative, or
@@ -956,7 +957,12 @@ pub fn main() -> horizon_client::Result<()> {
         let _ = writeln!(out, "== {}", s.name);
         let mut world = World::new(air, 0);
         let (ocx, ocz) = (s.origin[0] >> 4, s.origin[1] >> 4);
-        const R: i32 = 4;
+        // The oracle forces the origin±4 square (FORCED tickets at level 31);
+        // ticket propagation keeps the next two rings FULL (32, 33), which is
+        // the set `hasChunkAt` accepts a random teleport into. Loading only
+        // ±4 rejected teleports the oracle accepts; loading around the mob
+        // accepted ones into chunks the oracle never loads.
+        const R: i32 = 6;
         for cz in ocz - R..=ocz + R {
             for cx in ocx - R..=ocx + R {
                 let mut chunk = Chunk::empty(cx, cz);
@@ -1353,43 +1359,6 @@ pub fn main() -> horizon_client::Result<()> {
                 );
                 p.look = [f64::from(sin), -0.0, f64::from(cos)];
                 p.yaw = yaw;
-            }
-            // The oracle's level generates the flat chunks a mob drifts or
-            // teleports into (a random teleport reaches 32 blocks); top up
-            // the flat chunks around each mob so the loaded-chunk check a
-            // teleport makes sees the same ground the oracle lands on.
-            let mut near: Vec<(i32, i32)> = Vec::new();
-            for m in mobs.iter().filter(|m| !m.removed) {
-                let mcx = (m.position.x.floor() as i32).div_euclid(16);
-                let mcz = (m.position.z.floor() as i32).div_euclid(16);
-                for cz in mcz - R..=mcz + R {
-                    for cx in mcx - R..=mcx + R {
-                        near.push((cx, cz));
-                    }
-                }
-            }
-            near.sort_unstable();
-            near.dedup();
-            for (cx, cz) in near {
-                if world.chunks.contains_key(&(cx, cz)) {
-                    continue;
-                }
-                let mut chunk = Chunk::empty(cx, cz);
-                for qy in 0..HEIGHT / 4 {
-                    for qz in 0..4 {
-                        for qx in 0..4 {
-                            chunk.set_biome_cell(qx, qy, qz, plains);
-                        }
-                    }
-                }
-                world.chunks.insert((cx, cz), Arc::new(chunk));
-                for z in 0..16 {
-                    for x in 0..16 {
-                        for (y, layer) in layers.iter().enumerate() {
-                            world.set(cx * 16 + x, MIN_Y + y as i32, cz * 16 + z, *layer)?;
-                        }
-                    }
-                }
             }
             let mut snapshot: Vec<Seen> = mobs
                 .iter()
