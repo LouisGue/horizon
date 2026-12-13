@@ -360,6 +360,7 @@ impl Game<'_> {
             Ok(())
         } else {
             horizon_client::spans::time("save_chunks", || {
+                self.install_poi_claim_snapshot();
                 self.save
                     .save_later(&modified, self.pack.assets.registry, world_biomes!(self))?;
                 if census.is_some() {
