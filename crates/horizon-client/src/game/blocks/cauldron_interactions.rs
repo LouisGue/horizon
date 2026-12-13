@@ -396,7 +396,6 @@ impl Game<'_> {
                             game,
                             slot,
                             dropper: Some(player),
-                            drop_overflow: true,
                         };
                         horizon_client::cauldron::create_filled_result(&mut hand, exchange, true);
                     }
