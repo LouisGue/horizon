@@ -1,4 +1,5 @@
-//! A dead player keeps nothing its menus held. `Player.remove` (the body's twentieth death
+//! A dead player keeps nothing its menus held (held stacks excepted: quarantine keeps
+//! those with their holder through the death). `Player.remove` (the body's twentieth death
 //! tick, or `PlayerList.respawn` before it) runs `InventoryMenu.removed`, and closing an open
 //! menu runs its `removed`: the cursor stack, the 2x2 grid and a table's or station's inputs
 //! go through `AbstractContainerMenu.dropOrPlaceInInventory`, which drops them for a removed
@@ -9,6 +10,7 @@ use crate::game::{
     stations::Kind as StationKind,
 };
 use horizon_client::{chunk::Chunk, gamerules::Value, items::ItemStack};
+use horizon_core::provenance::{Actor, Loaded, Location, MintSource, Minted, Query, StackId};
 use std::{collections::BTreeMap, sync::Arc};
 
 const CONN: u32 = 1;
@@ -315,6 +317,103 @@ fn a_dead_players_chest_closes_and_its_cursor_drops_where_it_died() {
                     .is_some_and(|s| s.matches(&stack("gold_ingot", 3))),
                 "{case}"
             );
+        }
+    });
+}
+
+/// Quarantine keeps a held stack with its holder through the death (`drop_inventory`):
+/// a held cursor stack and a held 2x2 grid stack stay in custody, in whatever slot
+/// custody puts them, while the non-held grid stacks drop where the guest died.
+#[test]
+#[ignore = "daily"]
+fn a_dead_players_held_cursor_and_grid_stay_in_custody_while_the_rest_drops() {
+    with_game(|game| {
+        world(game);
+        let dir = tempfile::tempdir().unwrap();
+        let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+            "[antidupe]\nenabled=true\nmode='quarantine'\nlog=''",
+            dir.path(),
+        ) else {
+            panic!("expected quarantine ledger")
+        };
+        let held = |item: &str, count: u32| {
+            let mut stack = ItemStack::new(item, count);
+            stack.stack_id = StackId::from_raw(sink.reserve(1).start);
+            sink.minted(&Minted {
+                tick: 0,
+                id: stack.stack_id,
+                item: stack.item.clone(),
+                count,
+                actor: Actor::Server,
+                source: MintSource::Command,
+                at: Location::PlayerSlot { player: 1, slot: 0 },
+            });
+            assert!(
+                sink.query_as(0, &Query::Quarantine(stack.stack_id), 1, Actor::Server).lines[0]
+                    .ends_with("held.")
+            );
+            stack
+        };
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .set_provenance(Some(sink.clone()));
+        for keep in [false, true] {
+            assert!(game.ui.rules.set("keep_inventory", Value::Bool(keep)));
+            let cursor = held("minecraft:diamond", 2);
+            let grid_held = held("minecraft:oak_planks", 1);
+            let (cursor_id, grid_id) = (cursor.stack_id.raw(), grid_held.stack_id.raw());
+            game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.position = AT;
+                g.inventory.fill(None);
+                g.inventory[0] = Some(stack("stone", 5));
+                g.craft_grid = [
+                    Some(grid_held.clone()),
+                    Some(stack("stick", 3)),
+                    None,
+                    Some(stack("coal", 1)),
+                ];
+                g.craft_result = Some(stack("crafting_table", 1));
+                g.carried = Some(cursor.clone());
+            });
+            let since = game.dropped.len();
+            die_and_respawn(game, 20);
+            let case = format!("keepInventory {keep}");
+            let mut dropped = counts(&[("stick", 3), ("coal", 1)]);
+            if !keep {
+                dropped.insert("minecraft:stone".into(), 5);
+            }
+            assert_eq!(ground(game, since), dropped, "{case}");
+            let ground_ids: Vec<u64> = game
+                .dropped
+                .iter()
+                .skip(since)
+                .map(|e| e.stack.stack_id.raw())
+                .collect();
+            assert!(!ground_ids.contains(&cursor_id), "{case}");
+            assert!(!ground_ids.contains(&grid_id), "{case}");
+            let g = &game.lan.as_ref().unwrap().hub.guests[0];
+            let mut custody: Vec<u64> = g
+                .inventory
+                .iter()
+                .chain(g.armor.iter())
+                .chain([&g.offhand, &g.carried])
+                .flatten()
+                .map(|s| s.stack_id.raw())
+                .collect();
+            custody.extend(g.retained_inputs.iter().map(|s| s.stack_id.raw()));
+            assert_eq!(
+                custody.iter().filter(|&&id| id == cursor_id).count(),
+                1,
+                "{case}"
+            );
+            assert_eq!(
+                custody.iter().filter(|&&id| id == grid_id).count(),
+                1,
+                "{case}"
+            );
+            assert!(g.craft_result.is_none(), "{case}");
         }
     });
 }

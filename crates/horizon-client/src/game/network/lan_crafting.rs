@@ -1922,16 +1922,6 @@ impl Game<'_> {
         let Some(guest) = self.lan.as_ref().map(|host| &host.hub.guests[gi]) else {
             return;
         };
-        if guest.dead && !guest.retained_inputs.is_empty() {
-            // A removed player's retained inputs drop where it is, like every
-            // other menu stack (`lan_place_back`): returning them would resurrect
-            // them with keepInventory, or lose them silently without it.
-            let stacks = self.lan.as_mut().unwrap().hub.guests.update(gi, |guest| {
-                std::mem::take(&mut guest.retained_inputs)
-            });
-            self.drop_guest_items(gi, stacks);
-            return;
-        }
         if guest.retained_inputs.is_empty() || guest.inventory.iter().all(Option::is_some) {
             return;
         }
