@@ -1680,6 +1680,7 @@ fn brute_nearest_visible_nemesis(m: &mut Mob, w: &MobWorld) -> Option<Who> {
         &[Species::WitherSkeleton, Species::Wither],
         move |s| {
             s.id != id
+                && matches!(s.species, Species::WitherSkeleton | Species::Wither)
                 && s.targetable
                 && !s.playing_dead
                 && (own.is_none()
@@ -3942,6 +3943,39 @@ mod target_priority_tests {
                 acquire_until(&mut brute, &w, Who::Mob(3)),
                 Some(Who::Mob(3))
             );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `PiglinBruteAi.findNearestValidAttackTarget`'s nemesis branch names
+    /// only wither skeletons and the wither: a nearer non-nemesis mob does
+    /// not displace a held nemesis, with or without the species index (the
+    /// index-less fallback scan must apply the same species filter).
+    #[test]
+    #[ignore = "daily"]
+    fn a_brute_keeps_its_nemesis_over_a_nearer_non_nemesis() {
+        let skeleton = mob(2, Species::WitherSkeleton, Vec3::new(6.0, 64.0, 0.0));
+        let zombie = mob(3, Species::Zombie, Vec3::new(2.0, 64.0, 0.0));
+        let items = crate::items::Items::empty();
+        let first = [skeleton.seen(None, &items)];
+        let both = [skeleton.seen(None, &items), zombie.seen(None, &items)];
+        let ran = with_test_world(&first, |w, _| {
+            let mut w = w.clone();
+            w.others = &first;
+            let mut brute = mob(1, Species::PiglinBrute, Vec3::new(0.0, 64.0, 0.0));
+            register_brute(&mut brute);
+            assert_eq!(acquire(&mut brute, &w), Some(Who::Mob(2)));
+            w.others = &both;
+            let slots = crate::mobs::species_slots::SpeciesSlots::new(&both);
+            for indexed in [false, true] {
+                w.species_slots = indexed.then_some(&slots);
+                step_brute(&mut brute, &w);
+                assert_eq!(
+                    brute.ai.target,
+                    Some(Who::Mob(2)),
+                    "a nearer zombie is not a nemesis (species index: {indexed})"
+                );
+            }
         });
         assert!(ran, "vanilla data is missing");
     }
