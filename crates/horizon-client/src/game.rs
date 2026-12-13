@@ -1795,6 +1795,14 @@ struct Game<'a> {
     visual_offset: i64,
     /// `render-capture DIR`: replied once the renderer wrote the scene.
     pending_render_capture: Option<std::sync::mpsc::Sender<String>>,
+    /// A remote `signedit` whose `OpenSignEditor` has not arrived yet: the
+    /// sign position, the control reply to send when it opens, and when the
+    /// click was sent (the reply times out rather than hanging).
+    pending_sign_edit: Option<(
+        [i32; 3],
+        std::sync::mpsc::Sender<String>,
+        std::time::Instant,
+    )>,
     pending_bench: Option<control::PendingBench>,
     /// Recent frame times for the performance overlay.
     frame_graph: horizon_client::perf_overlay::FrameGraph,
@@ -5060,9 +5068,6 @@ impl Game<'_> {
             self.ordered_before(ordered_tick::Batch::Carts)?;
             horizon_client::spans::time("tick_carts", || self.tick_carts());
             self.tick_vehicle_watch();
-            let from = self.lan_synced_from();
-            horizon_client::spans::time("tick_thunder", || self.tick_thunder());
-            self.lan_synced_since(from);
             horizon_client::spans::time("tick_lecterns", || self.tick_lecterns());
             horizon_client::spans::time("tick_maps", || self.tick_maps());
             self.tick_lodestone_compasses();
@@ -12137,6 +12142,7 @@ impl<'a> Game<'a> {
             native_export: native_export::NativeExport::default(),
             visual_offset: 0,
             pending_render_capture: None,
+            pending_sign_edit: None,
             pending_bench: None,
             flight: None,
             control_camera: None,
