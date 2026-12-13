@@ -207,19 +207,35 @@ impl Game<'_> {
         }
         let start = Instant::now();
         let detail = sink.as_ref().is_some_and(|sink| sink.detail);
-        let mut details = String::new();
-        let mut dump_entities: Vec<serde_json::Value> = Vec::new();
-        // (handle, uuid) per visited entity, for the tape replay's resync pass after the dump.
-        let mut tape_handles: Vec<(EntityHandle, Option<String>)> = Vec::new();
-        let (mut entities, mut randoms) = (hasher(), hasher());
-        let (mut count, mut with_random) = (0u64, 0u64);
-        let mut visit = |handle: EntityHandle, seq: JoinSeq| {
+        // The walk's accumulators in one bundle, passed to `visit` explicitly so the
+        // join-order fallback below can drop a partial walk and replay it (a closure
+        // capturing them mutably could not be reset while still callable).
+        struct Walk {
+            entities: DefaultHasher,
+            randoms: DefaultHasher,
+            count: u64,
+            with_random: u64,
+            dump_entities: Vec<serde_json::Value>,
+            details: String,
+            // (handle, uuid) per visited entity, for the tape replay's resync pass after the dump.
+            tape_handles: Vec<(EntityHandle, Option<String>)>,
+        }
+        let mut walk_state = Walk {
+            entities: hasher(),
+            randoms: hasher(),
+            count: 0,
+            with_random: 0,
+            dump_entities: Vec::new(),
+            details: String::new(),
+            tape_handles: Vec::new(),
+        };
+        let visit = |state: &mut Walk, handle: EntityHandle, seq: JoinSeq| {
             with_entity!(self, handle, e => {
                 let mut one = hasher();
                 std::mem::discriminant(&handle).hash(&mut one);
                 e.native_type().hash(&mut one);
                 e.id().hash(&mut one);
-                join_key(seq.get(), count).hash(&mut one);
+                join_key(seq.get(), state.count).hash(&mut one);
                 vec3(&mut one, e.position());
                 vec3(&mut one, e.velocity());
                 let [yaw, pitch] = e.rotation();
@@ -229,11 +245,13 @@ impl Game<'_> {
                 e.is_removed().hash(&mut one);
                 e.extra().hash(&mut one);
                 let one = one.finish();
-                one.hash(&mut entities);
-                count += 1;
+                one.hash(&mut state.entities);
+                state.count += 1;
                 let random = e.own_random().map(random_words);
                 if tape_on {
-                    tape_handles.push((handle, self.persist.uuid_of(e.id()).map(uuid_string)));
+                    state
+                        .tape_handles
+                        .push((handle, self.persist.uuid_of(e.id()).map(uuid_string)));
                 }
                 if dumping {
                     let (p, v) = (e.position(), e.velocity());
@@ -242,7 +260,7 @@ impl Game<'_> {
                     } else {
                         None
                     };
-                    dump_entities.push(serde_json::json!({
+                    state.dump_entities.push(serde_json::json!({
                         "health": health.unwrap_or(serde_json::Value::Null),
                         "id": e.id(),
                         "motion": [num(v.x), num(v.y), num(v.z)],
@@ -254,18 +272,18 @@ impl Game<'_> {
                     }));
                 }
                 if let Some(words) = random {
-                    e.id().hash(&mut randoms);
-                    words.hash(&mut randoms);
-                    with_random += 1;
+                    e.id().hash(&mut state.randoms);
+                    words.hash(&mut state.randoms);
+                    state.with_random += 1;
                 }
                 if detail {
                     let (p, v) = (e.position(), e.velocity());
-                    details.push_str(&format!(
+                    state.details.push_str(&format!(
                         "  e {} {} id={} join={} pos={:?} vel={:?} rot={:?} health={:?} removed={} extra={} random={:?}\n",
-                        count - 1,
+                        state.count - 1,
                         e.native_type(),
                         e.id(),
-                        join_key(seq.get(), count - 1),
+                        join_key(seq.get(), state.count - 1),
                         [p.x, p.y, p.z],
                         [v.x, v.y, v.z],
                         e.rotation(),
@@ -277,23 +295,33 @@ impl Game<'_> {
                 }
             })
         };
-        let walk = entity_lists_of!(self).walk_in_join_order(&mut visit);
+        let walk =
+            entity_lists_of!(self).walk_in_join_order(|handle, seq| visit(&mut walk_state, handle, seq));
         let walk_error = walk.err().map(|e| format!("{e:?}"));
         if walk_error.is_some() {
             // The join-order walk refused the lists after visiting some entities; hash them list
             // by list instead. Drop the partial walk first, or every entity it reached would be
             // counted, hashed and dumped twice in the fallback.
-            dump_entities.clear();
-            details.clear();
-            tape_handles.clear();
-            entities = hasher();
-            randoms = hasher();
-            count = 0;
-            with_random = 0;
+            walk_state.dump_entities.clear();
+            walk_state.details.clear();
+            walk_state.tape_handles.clear();
+            walk_state.entities = hasher();
+            walk_state.randoms = hasher();
+            walk_state.count = 0;
+            walk_state.with_random = 0;
             for handle in self.entity_handles() {
-                visit(handle, JoinSeq::UNJOINED);
+                visit(&mut walk_state, handle, JoinSeq::UNJOINED);
             }
         }
+        let Walk {
+            entities,
+            randoms,
+            count,
+            with_random,
+            dump_entities,
+            mut details,
+            tape_handles,
+        } = walk_state;
 
         let mut block_entities = hasher();
         let tickers = self.world.block_entities.ticker_slots();
@@ -565,13 +593,10 @@ impl Game<'_> {
                 with_entity!(self, handle, e => self.persist.uuid_of(e.id()).map(uuid_string));
             let Some(uuid) = uuid else { continue };
             let source = format!("entity:{uuid}");
-            let Some(initial) = tape.segments.get(&(0, source)).cloned() else {
+            let Some(initial) = tape.segments.get(&(0, source.clone())).cloned() else {
                 continue;
             };
-            let mut has_random = false;
-            with_entity!(self, handle, e => {
-                has_random = e.own_random().is_some();
-            });
+            let has_random = with_entity!(self, handle, e => e.own_random().is_some());
             if has_random {
                 with_entity_mut!(self, handle, e => {
                     if let Some(random) = e.own_random_mut() {
@@ -1062,112 +1087,6 @@ fn tape_write_report(tape: &TapeReplay) {
     {
         eprintln!("HORIZON_RNG_TAPE_REPORT: writing the report failed: {err}");
     }
-}
-
-fn num(value: f64) -> serde_json::Value {
-    serde_json::Number::from_f64(value).map_or(serde_json::Value::Null, serde_json::Value::Number)
-}
-
-/// A legacy random's state, as vanilla's LegacyRandomSource exposes it: the scrambled seed and the pending gaussian's bits.
-fn random_json(random: &LegacyRandom) -> serde_json::Value {
-    serde_json::json!({
-        "cached_gaussian_bits": random.cached_gaussian().map(f64::to_bits),
-        "state": random.state(),
-    })
-}
-
-/// A saved UUID's four ints (`UUIDUtil.uuidFromIntArray`) as a UUID string.
-fn uuid_string(words: [i32; 4]) -> String {
-    let uuid = words
-        .iter()
-        .fold(0u128, |uuid, w| (uuid << 32) | u128::from(*w as u32));
-    format!(
-        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-        (uuid >> 96) as u32,
-        (uuid >> 80) as u16,
-        (uuid >> 64) as u16,
-        (uuid >> 48) as u16,
-        uuid & 0xffff_ffff_ffff
-    )
-}
-
-/// A block entity's saved payload without the `id`/`x`/`y`/`z` bookkeeping (vanilla's `saveWithoutMetadata`):
-/// the type, and the payload as shared-dump JSON. `keepPacked` is Horizon's chunk-save bookkeeping, not state.
-fn be_bookkeeping(tag: &horizon_core::nbt::Tag) -> (String, serde_json::Value) {
-    use horizon_core::nbt::Tag;
-    let id = match tag.get("id") {
-        Some(Tag::String(id)) => id.to_string_lossy(),
-        _ => String::new(),
-    };
-    let data = match tag {
-        Tag::Compound(map) => {
-            let kept: horizon_core::nbt::Compound = map
-                .iter()
-                .filter(|(key, _)| {
-                    !matches!(
-                        key.to_string_lossy().as_str(),
-                        "id" | "x" | "y" | "z" | "keepPacked"
-                    )
-                })
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect();
-            tag_json(&Tag::Compound(kept))
-        }
-        other => tag_json(other),
-    };
-    (id, data)
-}
-
-/// A saved tag as shared-dump JSON (docs/shared-state-dump.md): the numeric type survives as a `$`-key.
-fn tag_json(tag: &horizon_core::nbt::Tag) -> serde_json::Value {
-    use horizon_core::nbt::Tag;
-    match tag {
-        Tag::End => serde_json::json!({"$end": null}),
-        Tag::Byte(value) => serde_json::json!({"$b": value}),
-        Tag::Short(value) => serde_json::json!({"$s": value}),
-        Tag::Int(value) => serde_json::json!({"$i": value}),
-        Tag::Long(value) => serde_json::json!({"$l": value}),
-        Tag::Float(bits) => serde_json::json!({"$f": num(f64::from(f32::from_bits(*bits)))}),
-        Tag::Double(bits) => serde_json::json!({"$d": num(f64::from_bits(*bits))}),
-        Tag::String(value) => serde_json::json!({"$str": value.to_string_lossy()}),
-        Tag::List(values) => {
-            serde_json::json!({"$list": values.iter().map(tag_json).collect::<Vec<_>>()})
-        }
-        Tag::Compound(map) => serde_json::json!({
-            "$c": map.iter().map(|(key, value)| (key.to_string_lossy(), tag_json(value))).collect::<serde_json::Map<String, serde_json::Value>>()
-        }),
-        // The bytes are signed on the wire (vanilla's byte[]); the tag holds their bits.
-        Tag::ByteArray(values) => {
-            serde_json::json!({"$ba": values.iter().map(|v| *v as i8).collect::<Vec<_>>()})
-        }
-        Tag::IntArray(values) => serde_json::json!({"$ia": values}),
-        Tag::LongArray(values) => serde_json::json!({"$la": values}),
-    }
-}
-
-/// Queued ticks as dump JSON, sorted by `(trigger_tick, type, pos, priority, sub_tick_order)`: the order the
-/// vanilla agent writes, so the lists compare element by element.
-fn dump_ticks(
-    rows: &[(i64, u32, [i32; 3], i8, i64)],
-    name: impl Fn(u32) -> String,
-) -> Vec<serde_json::Value> {
-    let mut named: Vec<(i64, String, [i32; 3], i8, i64)> = rows
-        .iter()
-        .map(|&(trigger, kind, pos, priority, sub)| (trigger, name(kind), pos, priority, sub))
-        .collect();
-    named.sort();
-    named
-        .iter()
-        .map(|(trigger, kind, pos, priority, sub)| {
-            serde_json::json!({
-                "pos": pos,
-                "priority": priority,
-                "sub_tick_order": sub,
-                "trigger_tick": trigger,
-                "type": kind,
-            })
-        })
-        .collect()
 }
 
 fn num(value: f64) -> serde_json::Value {
