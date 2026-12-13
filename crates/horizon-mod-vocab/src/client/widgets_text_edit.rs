@@ -259,27 +259,28 @@ pub fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
-/// `StringSplitter.getWordPosition(dir, from)` (the step `EditBox`'s word
-/// moves take): the character index `dir` words away from `from`. Forward,
-/// past the rest of the word and its whitespace; backward, over any
-/// whitespace to the start of the word. A line break separates words here
-/// too, so a single-line field holding one set by `set_value` steps over it
-/// as a separator, not as part of the word.
+/// `EditBox.getWordPosition(dir, from)`: the character index `dir` words away
+/// from `from`. Forward, past the rest of the word and its spaces; backward,
+/// over any spaces to the start of the word. Only the space separates here —
+/// a line break or tab a `set_value` put in the text is part of the word, as
+/// vanilla's single-line step has it. (`StringSplitter.getWordPosition`
+/// splits at spaces and line breaks too, and `MultilineTextField` at any
+/// whitespace; neither is this step.)
 pub fn word_position(value: &str, dir: isize, from: usize) -> usize {
     let chars: Vec<char> = value.chars().collect();
     let mut pos = from.min(chars.len());
     if dir < 0 {
-        while pos > 0 && java_whitespace(chars[pos - 1]) {
+        while pos > 0 && chars[pos - 1] == ' ' {
             pos -= 1;
         }
-        while pos > 0 && !java_whitespace(chars[pos - 1]) {
+        while pos > 0 && chars[pos - 1] != ' ' {
             pos -= 1;
         }
     } else {
-        while pos < chars.len() && !java_whitespace(chars[pos]) {
+        while pos < chars.len() && chars[pos] != ' ' {
             pos += 1;
         }
-        while pos < chars.len() && java_whitespace(chars[pos]) {
+        while pos < chars.len() && chars[pos] == ' ' {
             pos += 1;
         }
     }
@@ -415,22 +416,22 @@ mod tests {
         assert_eq!((all.cursor, all.highlight), (2, 2));
     }
 
-    /// A double click's word, and the word rule that any whitespace splits —
-    /// a line break in a single-line field's value separates words too
-    /// (`StringSplitter.getWordPosition`), while a no-break space does not
-    /// (`Character.isWhitespace`).
+    /// A double click's word. The single-line step splits at spaces only —
+    /// a line break or tab in the value is part of the word
+    /// (`EditBox.getWordPosition`) — while the multi-line step splits at any
+    /// whitespace (`MultilineTextField`).
     #[test]
-    fn words_split_at_any_whitespace() {
+    fn words_split_at_spaces_or_at_any_whitespace_when_multiline() {
         let edit = field("alpha beta gamma");
         assert_eq!(edit.word_at(7), (6, 11));
         let page = field("a\nbc d");
-        assert_eq!(page.word_position_from(1, 0), 2);
-        assert_eq!(word_position("one\ntwo", -1, 7), 4);
-        assert_eq!(word_position("one\ttwo", 1, 0), 4);
-        assert_eq!(word_position("one\u{a0}two", 1, 0), 7);
+        assert_eq!(page.word_position_from(1, 0), 5);
+        assert_eq!(word_position("one\ttwo", 1, 0), 7);
+        assert_eq!(word_position("one\ntwo", -1, 7), 0);
         let mut page = field("a\nbc d");
         page.multiline = true;
         assert_eq!(page.word_position_from(1, 0), 2);
+        assert_eq!(multiline_word_position("one\ttwo", 1, 0), 4);
         assert_eq!(multiline_word_position("", 1, 0), 0);
         assert!(java_whitespace('\u{1c}') && !java_whitespace('\u{a0}'));
     }
