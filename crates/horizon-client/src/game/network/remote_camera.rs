@@ -685,9 +685,8 @@ impl Game<'_> {
     }
     /// `camera.entity() instanceof LocalPlayer` for the frame's camera: the
     /// local player when no spectated snapshot is selected (`camera_view`'s
-    /// fallback), even if a stored camera id names an entity this level no
-    /// longer holds (a spectated TNT that expired locally); a studio freecam
-    /// is not the local player either.
+    /// selection, retained view included); a studio freecam is not the local
+    /// player either.
     pub(super) fn camera_is_local_player(&self) -> bool {
         !self.studio.flying() && self.spectated_camera_snapshot().is_none()
     }
