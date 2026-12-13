@@ -96,60 +96,70 @@ fn debug_structure_fill_range(origin: [i32; 3], size: [i32; 3]) -> ([i32; 3], [i
     (lo, hi)
 }
 
-/// The writable part of a debug fill box, as chunk-column segments
-/// `(x/z lo, x/z hi, y lo, y hi)` in fill order (chunk rows north to south,
-/// columns west to east). `Level.setBlock` rejects cells outside the valid
-/// bounds (`±30,000,000` in x/z, `[min_y, max_y)` in y) and cells in
-/// unloaded chunks, so walking those cells would only repeat no-op
-/// rejections — a crafted template size of e.g. `[1024, 1024, 1024]` would
-/// otherwise cost a billion synchronous calls. Only writable cells are
-/// returned, intersected with the loaded chunk columns of `loaded_chunks`.
-fn debug_structure_fill_segments(
+/// The writable part of a debug fill box: the y range (`[min_y, max_y)`
+/// clamped) and, per z row in ascending order, the merged x intervals of
+/// the loaded chunk columns on that row. Filling y outer, then these rows,
+/// then each row's x intervals walks the writable cells in exactly
+/// `BlockPos.betweenClosed`'s y/z/x order. `Level.setBlock` rejects cells
+/// outside the valid bounds (`-30,000,000..30,000,000` in x/z,
+/// `[min_y, max_y)` in y) and cells in unloaded chunks, so walking those
+/// cells would only repeat no-op rejections — a crafted template size of
+/// e.g. `[1024, 1024, 1024]` would otherwise cost a billion synchronous
+/// calls. Only writable cells are returned, intersected with the loaded
+/// chunk columns of `loaded_chunks`.
+fn debug_structure_fill_rows(
     lo: [i32; 3],
     hi: [i32; 3],
     min_y: i32,
     max_y: i32,
     loaded_chunks: &[(i32, i32)],
-) -> Vec<([i32; 2], [i32; 2], i32, i32)> {
+) -> (i32, i32, Vec<(i32, Vec<(i32, i32)>)>) {
     let y_lo = lo[1].max(min_y);
     let y_hi = hi[1].min(max_y.saturating_sub(1));
     if y_lo > y_hi {
-        return Vec::new();
+        return (y_lo, y_hi, Vec::new());
     }
-    // `Level.isInValidBounds`: x/z in `-30,000,000..30,000,000`.
-    let x_lo = lo[0].max(-29_999_999);
+    // `Level.isInValidBounds`: x/z in `-30,000,000..30,000,000` (the low
+    // end is inclusive, the high end exclusive).
+    let x_lo = lo[0].max(-30_000_000);
     let x_hi = hi[0].min(29_999_999);
-    let z_lo = lo[2].max(-29_999_999);
+    let z_lo = lo[2].max(-30_000_000);
     let z_hi = hi[2].min(29_999_999);
     if x_lo > x_hi || z_lo > z_hi {
-        return Vec::new();
+        return (y_lo, y_hi, Vec::new());
     }
-    let mut columns: Vec<(i32, i32)> = loaded_chunks
-        .iter()
-        .copied()
-        .filter(|&(cx, cz)| {
-            (cx << 4) <= x_hi
-                && (cx << 4).saturating_add(15) >= x_lo
-                && (cz << 4) <= z_hi
-                && (cz << 4).saturating_add(15) >= z_lo
-        })
-        .collect();
-    columns.sort_by_key(|&(cx, cz)| (cz, cx));
-    columns.dedup();
-    columns
-        .into_iter()
-        .map(|(cx, cz)| {
-            (
-                [(cx << 4).max(x_lo), (cz << 4).max(z_lo)],
-                [
-                    (cx << 4).saturating_add(15).min(x_hi),
-                    (cz << 4).saturating_add(15).min(z_hi),
-                ],
-                y_lo,
-                y_hi,
-            )
-        })
-        .collect()
+    let mut by_row: std::collections::BTreeMap<i32, Vec<i32>> = std::collections::BTreeMap::new();
+    for &(cx, cz) in loaded_chunks {
+        if (cx << 4) <= x_hi
+            && (cx << 4).saturating_add(15) >= x_lo
+            && (cz << 4) <= z_hi
+            && (cz << 4).saturating_add(15) >= z_lo
+        {
+            by_row.entry(cz).or_default().push(cx);
+        }
+    }
+    let mut rows = Vec::new();
+    for (cz, mut cxs) in by_row {
+        cxs.sort_unstable();
+        cxs.dedup();
+        let mut intervals: Vec<(i32, i32)> = Vec::new();
+        for cx in cxs {
+            let ix_lo = (cx << 4).max(x_lo);
+            let ix_hi = (cx << 4).saturating_add(15).min(x_hi);
+            match intervals.last_mut() {
+                Some(last) if ix_lo <= last.1.saturating_add(1) => {
+                    last.1 = last.1.max(ix_hi);
+                }
+                _ => intervals.push((ix_lo, ix_hi)),
+            }
+        }
+        let row_lo = (cz << 4).max(z_lo);
+        let row_hi = (cz << 4).saturating_add(15).min(z_hi);
+        for z in row_lo..=row_hi {
+            rows.push((z, intervals.clone()));
+        }
+    }
+    (y_lo, y_hi, rows)
 }
 
 impl Game<'_> {
@@ -492,27 +502,29 @@ impl Game<'_> {
         };
         let (lo, hi) = debug_structure_fill_range([at.x, at.y, at.z], size);
         // Only loaded, in-bounds cells can be written (see
-        // `debug_structure_fill_segments`); the rest are `setBlock` no-ops.
+        // `debug_structure_fill_rows`); the rest are `setBlock` no-ops.
+        // Walking y, then the rows, then each row's x intervals keeps
+        // `betweenClosed`'s order for the writable cells.
         let loaded: Vec<(i32, i32)> = self.world.chunks.keys().copied().collect();
-        let segments = debug_structure_fill_segments(
+        let (y_lo, y_hi, rows) = debug_structure_fill_rows(
             lo,
             hi,
             self.world.shape.min_y,
             self.world.shape.max_y(),
             &loaded,
         );
-        if segments.is_empty() {
+        if rows.is_empty() {
             return;
         }
         self.with_level(|behaviours, level, ticks| {
-            for (xz_lo, xz_hi, y_lo, y_hi) in &segments {
-                for y in *y_lo..=*y_hi {
-                    for z in xz_lo[1]..=xz_hi[1] {
-                        for x in xz_lo[0]..=xz_hi[0] {
+            for y in y_lo..=y_hi {
+                for (z, x_intervals) in &rows {
+                    for &(x_lo, x_hi) in x_intervals {
+                        for x in x_lo..=x_hi {
                             behaviours.set_block(
                                 level,
                                 ticks,
-                                BlockPos::new(x, y, z),
+                                BlockPos::new(x, y, *z),
                                 void,
                                 flags::UPDATE_CLIENTS,
                             );
@@ -917,43 +929,74 @@ mod tests {
     }
 
     #[test]
-    fn debug_structure_fill_segments_skip_unloaded_and_out_of_bounds_cells() {
+    fn debug_structure_fill_rows_skip_unloaded_and_out_of_bounds_cells() {
         // Only the loaded columns (0,0), (1,0) and (0,1) intersecting the box
-        // are writable; y is clamped to the build height.
-        let segments = debug_structure_fill_segments(
+        // are writable; y is clamped to the build height. Rows run z
+        // ascending (the `betweenClosed` y/z/x order the fill walks), and
+        // adjacent columns on a row merge into one x interval.
+        let (y_lo, y_hi, rows) = debug_structure_fill_rows(
             [-5, -70, -5],
             [20, 400, 20],
             -64,
             320,
             &[(1, 0), (0, 1), (0, 0), (5, 5)],
         );
-        assert_eq!(
-            segments,
-            vec![
-                ([0, 0], [15, 15], -64, 319),
-                ([16, 0], [20, 15], -64, 319),
-                ([0, 16], [15, 20], -64, 319),
-            ]
-        );
-        // Nothing loaded, or the box entirely outside the height: no segments
+        assert_eq!((y_lo, y_hi), (-64, 319));
+        let mut expected: Vec<(i32, Vec<(i32, i32)>)> =
+            (0..=15).map(|z| (z, vec![(0, 20)])).collect();
+        expected.extend((16..=20).map(|z| (z, vec![(0, 15)])));
+        assert_eq!(rows, expected);
+        // Nothing loaded, or the box entirely outside the height: no rows
         // (and no billion-cell walk for a huge template size).
         assert!(
-            debug_structure_fill_segments([0, 0, 0], [1024, 1024, 1024], -64, 320, &[]).is_empty()
+            debug_structure_fill_rows([0, 0, 0], [1024, 1024, 1024], -64, 320, &[])
+                .2
+                .is_empty()
         );
         assert!(
-            debug_structure_fill_segments([0, 400, 0], [10, 500, 10], -64, 320, &[(0, 0)])
+            debug_structure_fill_rows([0, 400, 0], [10, 500, 10], -64, 320, &[(0, 0)])
+                .2
                 .is_empty()
         );
         // A chunk beyond the ±30,000,000 valid x/z bounds writes nothing.
         assert!(
-            debug_structure_fill_segments(
+            debug_structure_fill_rows(
                 [31_999_984, 0, 0],
                 [32_000_100, 10, 10],
                 -64,
                 320,
                 &[(2_000_000, 0)],
             )
+            .2
             .is_empty()
+        );
+        // Both valid-boundary coordinates are writable: `-30,000,000` is
+        // inclusive and `29,999,999` is the last valid coordinate.
+        let (_, _, rows) = debug_structure_fill_rows(
+            [-30_000_005, 0, -30_000_005],
+            [-29_999_995, 10, -29_999_995],
+            -64,
+            320,
+            &[(-1_875_000, -1_875_000)],
+        );
+        assert_eq!(
+            rows,
+            (-30_000_000..=-29_999_995)
+                .map(|z| (z, vec![(-30_000_000, -29_999_995)]))
+                .collect::<Vec<_>>()
+        );
+        let (_, _, rows) = debug_structure_fill_rows(
+            [29_999_990, 0, 0],
+            [30_000_005, 10, 10],
+            -64,
+            320,
+            &[(1_874_999, 0)],
+        );
+        assert_eq!(
+            rows,
+            (0..=10)
+                .map(|z| (z, vec![(29_999_990, 29_999_999)]))
+                .collect::<Vec<_>>()
         );
     }
 }
